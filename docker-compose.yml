@@ -1,0 +1,80 @@
+services:
+  engine:
+    build: ./engine
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    network_mode: host
+    volumes:
+      - scan_output:/tmp/scans
+
+  backend:
+    build: ./backend
+    env_file: ./backend/.env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - scan_output:/tmp/scans
+
+  worker:
+    build: ./backend
+    env_file: ./backend/.env
+    command: >
+      uv run celery -A app.workers.celery_app worker
+      --loglevel=info --concurrency=4
+    depends_on:
+      - backend
+      - redis
+    volumes:
+      - scan_output:/tmp/scans
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    network_mode: host
+
+  beat:
+    build: ./backend
+    env_file: ./backend/.env
+    command: >
+      uv run celery -A app.workers.celery_app beat
+      --loglevel=info
+    depends_on:
+      - redis
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: scanner
+      POSTGRES_PASSWORD: scanner
+      POSTGRES_DB: scanner
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scanner"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pg_data:
+  scan_output:

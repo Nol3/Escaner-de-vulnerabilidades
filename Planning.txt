@@ -1,0 +1,49 @@
+1. Arquitectura del Sistema
+El motor en C realiza el trabajo pesado de red (bajo nivel), mientras que la plataforma web gestiona la inteligencia y la persistencia.
+
+2. Fase 1: El Motor de Escaneo en C (Semana 1)
+Aquí es donde demuestras tu dominio de los Raw Sockets.
+
+TCP SYN Scan (Stealth Scan): En lugar de usar connect() (que completa el handshake), usarás sockets crudos (SOCK_RAW) para enviar un paquete SYN y esperar un SYN/ACK. Si lo recibes, el puerto está abierto. Luego envías un RST para no cerrar la conexión. Esto es lo que hace Nmap por defecto.
+
+UDP Scanning: Implementa el envío de paquetes UDP vacíos y la escucha de mensajes ICMP "Port Unreachable".
+
+Banner Grabbing: Una vez detectado un puerto abierto (ej. 80, 22, 443), el motor debe realizar una conexión completa para leer el "banner" de bienvenida del servicio e identificar la versión (ej. nginx/1.18.0).
+
+DNS Resolver: Implementa resolución inversa para identificar nombres de host dentro de la subred.
+
+3. Fase 2: Inteligencia de Vulnerabilidades (Semana 2)
+Un escáner de puertos solo te dice qué hay; un escáner de vulnerabilidades te dice qué está roto.
+
+Capa de Integración: Haz que tu programa en C exporte los resultados en formato JSON. Esto facilitará enormemente la comunicación con tu backend web.
+
+Mapping de CVEs: Desarrolla un script (en Python o Node.js) que tome el nombre del servicio y la versión detectada por tu motor en C y consulte una base de datos de vulnerabilidades (puedes descargar el feed de la NVD - National Vulnerability Database o usar una API como Vulners).
+
+Lógica de Match: Si el motor detecta Apache 2.4.49, tu sistema debe alertar automáticamente sobre el CVE-2021-41773.
+
+4. Fase 3: Plataforma Web y Programación (Semana 3)
+Transforma una herramienta de CLI en un producto empresarial.
+
+Gestión de Activos: Crea una interfaz donde el administrador defina "Subredes de confianza" (ej. 192.168.1.0/24).
+
+El Scheduler (Planificador): Utiliza una cola de tareas como Redis + BullMQ (Node) o Celery (Python) para programar escaneos recurrentes (ej. todos los lunes a las 2:00 AM).
+
+Dashboard de Riesgo: Muestra un gráfico de "Postura de Seguridad" indicando cuántos puertos abiertos hay en la red y cuántas vulnerabilidades Críticas, Altas o Medias se han encontrado.
+
+5. Fase 4: Reportes PDF y Notificaciones (Semana 4)
+La parte que los jefes de IT realmente ven.
+
+Generación de Reportes: Usa librerías como Puppeteer o PDFKit para transformar los resultados de la base de datos en un PDF profesional con tablas, gráficas de severidad y recomendaciones de mitigación.
+
+Alertas: Implementa notificaciones (vía Webhook de Discord/Slack o Email) que se disparen solo cuando se detecte un puerto nuevo o una vulnerabilidad de severidad "Crítica" en un activo previamente escaneado.
+
+6. Por qué este proyecto "vende" tu perfil:
+Dominio de Redes: El uso de Raw Sockets y el manejo del stack TCP/IP en C es una habilidad de nivel Senior.
+
+Full-Stack Real: Conectas el bit de red más bajo con la interfaz de usuario más alta.
+
+Valor de Negocio: Estás creando una herramienta de Compliance y Gestión de Vulnerabilidades, algo que toda empresa con infraestructura propia necesita.
+
+Nota de Seguridad: Al trabajar con Raw Sockets en C, tu programa necesitará privilegios de root (o el capability CAP_NET_RAW en Linux). Asegúrate de documentar esto en tu README.md para demostrar que entiendes los permisos del sistema operativo.
+
+De todos los proyectos que hemos repasado (RAG de IA, Reservas, Scraping de Skins, WAF, Honeypot y este Escáner), tienes material para un portfolio de nivel Elite.

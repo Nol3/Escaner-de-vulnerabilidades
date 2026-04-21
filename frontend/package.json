@@ -1,0 +1,42 @@
+{
+  "name": "vuln-scanner-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint && tsc --noEmit",
+    "test": "vitest",
+    "test:e2e": "playwright test",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "next": "15.2.4",
+    "react": "^19",
+    "react-dom": "^19",
+    "recharts": "^2.15",
+    "clsx": "^2.1",
+    "tailwind-merge": "^2.6",
+    "class-variance-authority": "^0.7",
+    "@radix-ui/react-dialog": "^1.1",
+    "@radix-ui/react-select": "^2.1",
+    "@radix-ui/react-badge": "^1.0",
+    "zod": "^3.23",
+    "lucide-react": "^0.475"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.8",
+    "tailwindcss": "^4",
+    "@tailwindcss/postcss": "^4",
+    "postcss": "^8",
+    "eslint": "^9",
+    "eslint-config-next": "15.2.4",
+    "prettier": "^3.5",
+    "vitest": "^3",
+    "@vitejs/plugin-react": "^4"
+  }
+}

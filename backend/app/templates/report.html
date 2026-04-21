@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+
+  body {{
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 13px;
+    color: #1f2937;
+    background: #fff;
+  }}
+
+  /* ── Cover page ── */
+  .cover {{
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 60px 48px;
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #f8fafc;
+    page-break-after: always;
+  }}
+  .cover .label {{
+    font-size: 11px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: #ef4444;
+    margin-bottom: 16px;
+  }}
+  .cover h1 {{
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 1.2;
+    margin-bottom: 32px;
+  }}
+  .cover .meta {{ color: #94a3b8; font-size: 13px; line-height: 2; }}
+  .cover .meta strong {{ color: #f1f5f9; }}
+
+  /* ── Severity badges on cover ── */
+  .sev-grid {{
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-top: 48px;
+  }}
+  .sev-card {{
+    border-radius: 8px;
+    padding: 16px;
+    text-align: center;
+  }}
+  .sev-card .count {{ font-size: 32px; font-weight: 700; }}
+  .sev-card .name  {{ font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: .8; }}
+  .critical {{ background: #7f1d1d; color: #fecaca; }}
+  .high     {{ background: #7c2d12; color: #fed7aa; }}
+  .medium   {{ background: #713f12; color: #fef08a; }}
+  .low      {{ background: #1e3a5f; color: #bfdbfe; }}
+
+  /* ── Content pages ── */
+  .page {{ padding: 48px; page-break-inside: avoid; }}
+  .page + .page {{ page-break-before: always; }}
+
+  h2 {{
+    font-size: 18px;
+    font-weight: 700;
+    color: #111827;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #e5e7eb;
+    margin-bottom: 20px;
+  }}
+
+  table {{
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }}
+  th {{
+    background: #f1f5f9;
+    text-align: left;
+    padding: 8px 10px;
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .5px;
+    color: #475569;
+  }}
+  td {{
+    padding: 8px 10px;
+    border-bottom: 1px solid #e5e7eb;
+    vertical-align: top;
+  }}
+  tr:last-child td {{ border-bottom: none; }}
+  tr:nth-child(even) td {{ background: #f9fafb; }}
+
+  a {{ color: #2563eb; text-decoration: none; }}
+
+  .footer {{
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 8px 48px;
+    font-size: 10px;
+    color: #9ca3af;
+    border-top: 1px solid #e5e7eb;
+    display: flex;
+    justify-content: space-between;
+  }}
+</style>
+</head>
+<body>
+
+<!-- Cover -->
+<div class="cover">
+  <p class="label">Security Assessment Report</p>
+  <h1>Vulnerability<br>Scan Report</h1>
+  <div class="meta">
+    <p><strong>Target IP:</strong> {target_ip}</p>
+    <p><strong>Asset:</strong>    {hostname}</p>
+    <p><strong>Scan ID:</strong>  #{scan_id}</p>
+    <p><strong>Date:</strong>     {scan_date}</p>
+    <p><strong>Duration:</strong> {duration}</p>
+    <p><strong>Open Ports:</strong> {open_count}</p>
+  </div>
+
+  <div class="sev-grid">
+    <div class="sev-card critical">
+      <div class="count">{critical}</div>
+      <div class="name">Critical</div>
+    </div>
+    <div class="sev-card high">
+      <div class="count">{high}</div>
+      <div class="name">High</div>
+    </div>
+    <div class="sev-card medium">
+      <div class="count">{medium}</div>
+      <div class="name">Medium</div>
+    </div>
+    <div class="sev-card low">
+      <div class="count">{low}</div>
+      <div class="name">Low</div>
+    </div>
+  </div>
+</div>
+
+<!-- Open Ports -->
+<div class="page">
+  <h2>Open Ports</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Port</th>
+        <th>Service</th>
+        <th>Version</th>
+        <th>CVEs</th>
+        <th>Banner</th>
+      </tr>
+    </thead>
+    <tbody>
+      {port_rows}
+    </tbody>
+  </table>
+</div>
+
+<!-- Vulnerabilities -->
+<div class="page">
+  <h2>Vulnerability Details</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Port/Service</th>
+        <th>CVE ID</th>
+        <th>CVSS</th>
+        <th>Severity</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      {vuln_rows}
+    </tbody>
+  </table>
+</div>
+
+<div class="footer">
+  <span>VulnScanner — Confidential</span>
+  <span>{scan_date}</span>
+</div>
+
+</body>
+</html>
