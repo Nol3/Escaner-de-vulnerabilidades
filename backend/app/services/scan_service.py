@@ -43,5 +43,8 @@ class ScanService:
     async def get_scan(self, scan_id: int):
         return await self._scan_repo.get_by_id(scan_id)
 
+    async def list_scans(self, limit: int = 100, offset: int = 0):
+        return await self._scan_repo.get_all(limit=limit, offset=offset)
+
     async def get_risk_summary(self):
         return await self._scan_repo.risk_summary()

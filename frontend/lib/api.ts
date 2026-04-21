@@ -57,6 +57,8 @@ export const api = {
       request<Asset>("/scans/assets", { method: "POST", body: JSON.stringify(body) }),
   },
   scans: {
+    list:    (limit = 100, offset = 0) =>
+      request<Scan[]>(`/scans?limit=${limit}&offset=${offset}`),
     trigger: (assetId: number, body: object) =>
       request<Scan>(`/scans/assets/${assetId}/scan`, {
         method: "POST",

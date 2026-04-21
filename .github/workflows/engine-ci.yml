@@ -1,0 +1,27 @@
+name: C Engine CI
+
+on:
+  push:
+    paths:
+      - "engine/**"
+      - ".github/workflows/engine-ci.yml"
+  pull_request:
+    paths:
+      - "engine/**"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get install -y libpcap-dev
+
+      - name: Build
+        working-directory: engine
+        run: make
+
+      - name: Verify binary exists
+        run: test -f engine/scanner

@@ -43,6 +43,16 @@ async def list_assets(
     return [AssetResponse.model_validate(a) for a in assets]
 
 
+@router.get("", response_model=list[ScanResponse])
+async def list_scans(
+    limit: int = 100,
+    offset: int = 0,
+    svc: ScanService = Depends(_svc),
+) -> list[ScanResponse]:
+    scans = await svc.list_scans(limit=limit, offset=offset)
+    return [ScanResponse.model_validate(s) for s in scans]
+
+
 @router.post("/assets/{asset_id}/scan", response_model=ScanResponse, status_code=202)
 async def trigger_scan(
     asset_id: int,

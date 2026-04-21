@@ -37,6 +37,12 @@ class ScanRepository:
         await self._db.refresh(scan)
         return scan
 
+    async def get_all(self, limit: int = 100, offset: int = 0) -> list[Scan]:
+        result = await self._db.execute(
+            select(Scan).order_by(Scan.id.desc()).limit(limit).offset(offset)
+        )
+        return list(result.scalars().all())
+
     async def get_by_id(self, scan_id: int) -> Scan | None:
         result = await self._db.execute(
             select(Scan)

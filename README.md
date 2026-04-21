@@ -1,38 +1,214 @@
-# Escáner de Vulnerabilidades — README simple
+# Vulnerability Scanner
 
-Este proyecto combina un motor de escaneo en C (bajo nivel) con una plataforma web que gestiona la inteligencia, la persistencia y la visualización de resultados.
+Enterprise-grade network vulnerability scanner combining raw socket C engine, Python async backend, and Next.js dashboard.
 
-## Arquitectura
-- Motor en C: realiza el escaneo de red a bajo nivel (puertos, banners, DNS inversa) usando sockets crudos cuando corresponde.
-- Plataforma web: gestiona la lógica de negocio, la persistencia de datos y la visualización de resultados para el usuario.
+## Features
 
-## Funcionalidad por fases
-### Semana 1 — Motor de Escaneo en C
-- TCP SYN Scan (Stealth): usa sockets crudos para detectar puertos abiertos sin completar el handshake.
-- Escaneo UDP: envía paquetes UDP y recibe ICMP Port Unreachable.
-- Banner Grabbing: tras detectar un puerto abierto, se lee el banner del servicio para identificar la versión.
-- DNS Resolver: resolución inversa para identificar nombres de host en la subred.
+- **TCP SYN Stealth Scanning** — Raw socket implementation (SOCK_RAW) for accurate port detection
+- **UDP Port Scanning** — ICMP-based port unreachable detection
+- **Banner Grabbing** — Service version identification (SSH, HTTP, etc.)
+- **Reverse DNS** — Hostname resolution within scanned subnets
+- **CVE Enrichment** — Automatic NVD API integration for vulnerability matching
+- **Asset Management** — Define trusted subnets and target ranges
+- **Async Scanning** — Celery task queue for concurrent scan execution
+- **PDF Reports** — Professional vulnerability reports with severity scoring
+- **Discord Alerts** — Real-time notifications on critical findings
+- **Risk Dashboard** — At-a-glance security posture visualization
 
-### Semana 2 — Inteligencia de Vulnerabilidades
-- Exportación de resultados en formato JSON para la plataforma web.
-- Mapeo de CVEs: script (Python/Node) que consulta una base de vulnerabilidades (NVD o Vulners).
-- Lógica de match: alerta automática ante vulnerabilidades conocidas (p. ej., Apache 2.4.49 → CVE-2021-41773).
+## Quick Start
 
-### Semana 3 — Plataforma Web y Programación
-- Gestión de activos: interfaz para definir subredes de confianza (p. ej., 192.168.1.0/24).
-- Scheduler: cola de tareas para escaneos recurrentes (p. ej., cada lunes a las 02:00) usando Redis + BullMQ o Celery.
-- Dashboard de riesgo: visualiza puertos abiertos y vulnerabilidades por severidad.
+### Prerequisites
 
-### Semana 4 — Reportes PDF y Notificaciones
-- Generación de PDFs: informes profesionales con tablas y gráficos.
-- Alertas: notificaciones por Discord/Slack o Email ante eventos relevantes.
+- Docker Desktop 4.0+ (or Docker + Compose on Linux)
+- Git, curl
+- Internet access (for NVD API)
 
-## Requisitos de seguridad
-- El uso de sockets crudos requiere privilegios de root (CAP_NET_RAW en Linux). Documentar permisos al instalar.
+### Run Everything
 
-## Entrega y valor
-- Integra conocimiento de redes (C) con una interfaz web para gestionar vulnerabilidades.
-- Herramienta útil para cumplimiento y gestión de vulnerabilidades en infraestructuras propias.
+```bash
+# Windows (PowerShell)
+.\run.bat
 
-## Nota
-- Este README resume las funciones y el objetivo del proyecto a partir del planning. Ajustes en nombres o flujos pueden ocurrir durante la implementación.
+# macOS/Linux
+chmod +x run.sh && ./run.sh
+```
+
+The script will:
+- ✅ Verify Docker installation
+- ✅ Build all Docker images
+- ✅ Start 7 services (backend, frontend, worker, beat, postgres, redis, engine)
+- ✅ Run database migrations
+- ✅ Health check everything
+- ✅ Print access URLs
+
+**Access:**
+- 🌐 Frontend: http://localhost:3000
+- 🔌 API: http://localhost:8000 (docs at /docs)
+- 💾 Database: localhost:5432 (user: scanner, password: scanner)
+
+## First Scan
+
+1. Open http://localhost:3000
+2. **Assets** → **Create Asset** (e.g., `192.168.1.0/24`)
+3. Click **Trigger Scan**
+4. View progress in **Scans** page
+5. Download PDF report when `status === "done"`
+
+## Configuration
+
+### NVD API (Optional but Recommended)
+
+```bash
+# Get free key from https://nvd.nist.gov/developers/request-an-api-key
+# Edit backend/.env
+NVD_API_KEY=your-api-key-here
+
+# Restart backend
+docker-compose restart backend
+```
+
+### Environment
+
+Copy `backend/.env.example` to `backend/.env` and customize:
+```env
+SECRET_KEY=your-32-char-min-secret
+DATABASE_URL=postgresql+asyncpg://scanner:scanner@postgres:5432/scanner
+REDIS_URL=redis://redis:6379/0
+CELERY_BROKER_URL=redis://redis:6379/1
+NVD_API_KEY=                    # Optional
+DISCORD_WEBHOOK_URL=            # Optional
+```
+
+## API Examples
+
+```bash
+# Create asset
+curl -X POST http://localhost:8000/api/v1/scans/assets \
+  -H "Content-Type: application/json" \
+  -d '{"subnet":"192.168.1.0/24","label":"Office"}'
+
+# Trigger scan
+curl -X POST http://localhost:8000/api/v1/scans/assets/1/scan \
+  -H "Content-Type: application/json" \
+  -d '{"target_ip":"192.168.1.100","port_start":1,"port_end":1024}'
+
+# Get scan
+curl http://localhost:8000/api/v1/scans/1
+
+# Risk summary
+curl http://localhost:8000/api/v1/scans/dashboard/risk
+
+# Download PDF
+curl -O http://localhost:8000/api/v1/reports/1/pdf
+```
+
+## Common Tasks
+
+```bash
+# View logs
+docker-compose logs -f backend          # FastAPI
+docker-compose logs -f worker           # Celery worker
+docker-compose logs -f postgres         # Database
+
+# Database access
+psql postgresql://scanner:scanner@localhost:5432/scanner
+
+# Run migrations
+docker-compose exec backend uv run alembic upgrade head
+
+# Run tests
+docker-compose exec backend uv run pytest tests/ --cov=app
+
+# Stop all
+docker-compose down                     # Keep volumes
+docker-compose down -v                  # Remove everything
+```
+
+## Architecture
+
+```
+Frontend (Next.js 3000)
+    ↓
+Backend API (FastAPI 8000)
+    ├─ PostgreSQL (scan results, vulns)
+    ├─ Redis (task queue, cache)
+    └─ Celery Worker (async scans)
+        └─ C Engine (port scanning)
+```
+
+## Known Limitations
+
+### Docker Desktop (macOS/Windows)
+
+The C engine uses `network_mode: host`, which doesn't work in Docker Desktop. Workaround:
+
+```bash
+# Build C engine natively
+cd engine && make
+./scanner 192.168.1.100 1 1024
+```
+
+Kubernetes requires `CAP_NET_RAW` capability.
+
+## Development
+
+### Project Structure
+
+```
+.
+├── engine/                  # C scanner (raw sockets)
+├── backend/                 # FastAPI + SQLAlchemy
+│   ├── app/
+│   │   ├── api/            # Routers
+│   │   ├── services/       # Business logic
+│   │   ├── repositories/   # DB layer
+│   │   └── workers/        # Celery tasks
+│   └── tests/              # Unit + integration
+├── frontend/               # Next.js dashboard
+│   ├── app/                # Pages
+│   └── lib/                # API client
+└── docker-compose.yml      # Orchestration
+```
+
+### Running Tests
+
+```bash
+# Backend
+cd backend && uv run pytest tests/ -v --cov=app --cov-fail-under=80
+
+# Frontend (if tests added)
+cd frontend && npm test
+```
+
+### CI/CD
+
+GitHub Actions runs automatically:
+- Backend: lint + mypy + pytest (80% coverage)
+- Frontend: tsc + build
+- Engine: make + verify binary
+
+## Troubleshooting
+
+### Backend won't start
+```bash
+docker-compose logs backend
+docker-compose exec backend uv run alembic upgrade head
+```
+
+### Frontend blank
+```bash
+curl http://localhost:8000/health
+docker-compose logs frontend
+```
+
+### No scans appearing
+```bash
+docker-compose logs worker
+docker-compose logs engine
+```
+
+## License
+
+Copyright © 2026. All rights reserved.
+
+**Last Updated:** April 21, 2026
