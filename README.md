@@ -1,4 +1,4 @@
-# Escáner de Vulnerabilidades — README simple
+# Escáner de Vulnerabilidades 
 
 Este proyecto combina un motor de escaneo en C (bajo nivel) con una plataforma web que gestiona la inteligencia, la persistencia y la visualización de resultados.
 
