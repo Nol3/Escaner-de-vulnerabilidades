@@ -13,6 +13,13 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
 
+    # Admin credentials
+    admin_username: str = "admin"
+    admin_password: str = "changeme"
+
+    # CORS — JSON list in .env: ALLOWED_ORIGINS=["http://localhost:3000"]
+    allowed_origins: list[str] = ["http://localhost:3000"]
+
     # Database
     database_url: str  # postgresql+asyncpg://...
 

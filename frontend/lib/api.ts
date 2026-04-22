@@ -1,9 +1,28 @@
 const BASE = "/api/v1";
 
+function authHeader(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  const token = localStorage.getItem("vuln-scanner-token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...init?.headers },
+    headers: { "Content-Type": "application/json", ...authHeader(), ...init?.headers },
     ...init,
+  });
+  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+export async function serverRequest<T>(path: string, token: string): Promise<T> {
+  const backendUrl = process.env.BACKEND_URL ?? "http://backend:8000";
+  const res = await fetch(`${backendUrl}/api/v1${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    cache: "no-store",
   });
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
   return res.json() as Promise<T>;
@@ -62,19 +81,19 @@ export interface RiskSummary {
 
 export const api = {
   assets: {
-    list:   ()           => request<Asset[]>("/scans/assets"),
+    list: () => request<Asset[]>("/scans/assets"),
     create: (body: { subnet: string; label?: string }) =>
       request<Asset>("/scans/assets", { method: "POST", body: JSON.stringify(body) }),
   },
   scans: {
-    list:    (limit = 100, offset = 0) =>
+    list: (limit = 100, offset = 0) =>
       request<Scan[]>(`/scans?limit=${limit}&offset=${offset}`),
     trigger: (assetId: number, body: object) =>
       request<Scan>(`/scans/assets/${assetId}/scan`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
-    get:     (scanId: number) => request<ScanDetail>(`/scans/${scanId}`),
+    get: (scanId: number) => request<ScanDetail>(`/scans/${scanId}`),
   },
   dashboard: {
     risk: () => request<RiskSummary>("/scans/dashboard/risk"),

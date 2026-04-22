@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { LogoutButton } from "@/components/LogoutButton";
 
 export const metadata: Metadata = {
   title: "Vuln Scanner",
@@ -15,6 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <a href="/" className="text-sm hover:text-white transition-colors">Dashboard</a>
           <a href="/assets" className="text-sm hover:text-white transition-colors">Assets</a>
           <a href="/scans" className="text-sm hover:text-white transition-colors">Scans</a>
+          <LogoutButton />
         </nav>
         <main className="p-6">{children}</main>
       </body>

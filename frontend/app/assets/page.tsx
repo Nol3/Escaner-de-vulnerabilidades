@@ -1,12 +1,14 @@
-import { api } from "@/lib/api";
+import { cookies } from "next/headers";
+import { serverRequest, type Asset } from "@/lib/api";
 import { NewAssetForm } from "@/components/features/NewAssetForm";
 
-export const revalidate = 0;
-
 export default async function AssetsPage() {
-  let assets = [];
+  const cookieStore = await cookies();
+  const token = cookieStore.get("vuln-scanner-token")?.value ?? "";
+
+  let assets: Asset[] = [];
   try {
-    assets = await api.assets.list();
+    assets = await serverRequest<Asset[]>("/scans/assets", token);
   } catch {}
 
   return (

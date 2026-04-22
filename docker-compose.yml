@@ -4,15 +4,19 @@ services:
     cap_add:
       - NET_RAW
       - NET_ADMIN
-    network_mode: host
     volumes:
       - scan_output:/tmp/scans
 
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     env_file: ./backend/.env
     ports:
       - "8000:8000"
+    command: >
+      sh -c "uv run alembic upgrade head &&
+             uv run uvicorn app.main:app --host 0.0.0.0 --port 8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -22,7 +26,9 @@ services:
       - scan_output:/tmp/scans
 
   worker:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     env_file: ./backend/.env
     command: >
       uv run celery -A app.workers.celery_app worker
@@ -35,16 +41,27 @@ services:
     cap_add:
       - NET_RAW
       - NET_ADMIN
-    network_mode: host
+    healthcheck:
+      test: ["CMD", "uv", "run", "celery", "-A", "app.workers.celery_app", "inspect", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
   beat:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     env_file: ./backend/.env
     command: >
       uv run celery -A app.workers.celery_app beat
-      --loglevel=info
+      --loglevel=info --pidfile=/tmp/celerybeat.pid
     depends_on:
       - redis
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/celerybeat.pid && kill -0 $(cat /tmp/celerybeat.pid) 2>/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
   frontend:
     build: ./frontend

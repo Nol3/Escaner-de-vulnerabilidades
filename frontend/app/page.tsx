@@ -1,14 +1,16 @@
-import { api } from "@/lib/api";
+import { cookies } from "next/headers";
+import { serverRequest, type RiskSummary } from "@/lib/api";
 import { RiskChart } from "@/components/features/RiskChart";
 
-export const revalidate = 30;
-
 export default async function DashboardPage() {
-  let risk = null;
+  const cookieStore = await cookies();
+  const token = cookieStore.get("vuln-scanner-token")?.value ?? "";
+
+  let risk: RiskSummary | null = null;
   try {
-    risk = await api.dashboard.risk();
+    risk = await serverRequest<RiskSummary>("/scans/dashboard/risk", token);
   } catch {
-    /* backend may not be running in dev */
+    /* backend may not be running */
   }
 
   const stats = [

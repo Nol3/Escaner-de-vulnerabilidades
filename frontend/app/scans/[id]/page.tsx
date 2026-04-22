@@ -1,8 +1,8 @@
-import Link from "next/link";
-import { api, type Vulnerability } from "@/lib/api";
-import { notFound } from "next/navigation";
+"use client";
 
-export const revalidate = 10;
+import { use, useEffect, useState } from "react";
+import Link from "next/link";
+import { api, type ScanDetail, type Vulnerability } from "@/lib/api";
 
 const SEV_STYLES: Record<Vulnerability["severity"], string> = {
   CRITICAL: "bg-red-700 text-red-100",
@@ -12,21 +12,62 @@ const SEV_STYLES: Record<Vulnerability["severity"], string> = {
   NONE:     "bg-gray-700 text-gray-300",
 };
 
-export default async function ScanDetailPage({
+export default function ScanDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-  let scan;
-  try {
-    scan = await api.scans.get(Number(id));
-  } catch {
-    notFound();
+  const { id } = use(params);
+  const [scan, setScan] = useState<ScanDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let interval: ReturnType<typeof setInterval>;
+
+    async function fetchScan() {
+      try {
+        const data = await api.scans.get(Number(id));
+        if (!active) return;
+        setScan(data);
+        setLoading(false);
+        if (data.status !== "running" && data.status !== "pending") {
+          clearInterval(interval);
+        }
+      } catch (e) {
+        if (!active) return;
+        setFetchError(e instanceof Error ? e.message : "Failed to load scan");
+        setLoading(false);
+        clearInterval(interval);
+      }
+    }
+
+    fetchScan();
+    interval = setInterval(fetchScan, 5000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [id]);
+
+  if (loading) {
+    return <p className="text-gray-400 animate-pulse">Loading scan…</p>;
+  }
+
+  if (fetchError || !scan) {
+    return (
+      <div className="space-y-4">
+        <p className="text-red-400">{fetchError ?? "Scan not found"}</p>
+        <Link href="/scans" className="text-sm text-gray-500 hover:text-gray-300">
+          ← Back to scans
+        </Link>
+      </div>
+    );
   }
 
   const openPorts = scan.ports.filter((p) => p.state === "open");
-  const allVulns  = openPorts.flatMap((p) =>
+  const allVulns = openPorts.flatMap((p) =>
     p.vulnerabilities.map((v) => ({ ...v, port: p.port, service: p.service }))
   );
 
@@ -36,11 +77,19 @@ export default async function ScanDetailPage({
       <div className="flex items-baseline justify-between gap-4 flex-wrap">
         <div className="flex items-baseline gap-4">
           <h1 className="text-2xl font-bold">Scan #{scan.id}</h1>
-          <span className={`text-xs px-2 py-0.5 rounded-full font-semibold uppercase ${
-            scan.status === "done"    ? "bg-green-700" :
-            scan.status === "running" ? "bg-yellow-600" :
-            scan.status === "failed"  ? "bg-red-700"   : "bg-gray-700"
-          }`}>{scan.status}</span>
+          <span
+            className={`text-xs px-2 py-0.5 rounded-full font-semibold uppercase ${
+              scan.status === "done"
+                ? "bg-green-700"
+                : scan.status === "running"
+                ? "bg-yellow-600 animate-pulse"
+                : scan.status === "failed"
+                ? "bg-red-700"
+                : "bg-gray-700"
+            }`}
+          >
+            {scan.status}
+          </span>
         </div>
         {scan.status === "done" && (
           <a
@@ -61,6 +110,12 @@ export default async function ScanDetailPage({
         <p>Open ports: <span className="text-white">{openPorts.length}</span></p>
         <p>Vulnerabilities: <span className="text-white">{allVulns.length}</span></p>
       </div>
+
+      {(scan.status === "running" || scan.status === "pending") && (
+        <p className="text-yellow-400 text-sm animate-pulse">
+          Scan in progress — auto-refreshing every 5s…
+        </p>
+      )}
 
       {/* Ports table */}
       <section>
@@ -119,7 +174,10 @@ export default async function ScanDetailPage({
               {allVulns
                 .sort((a, b) => b.cvss_score - a.cvss_score)
                 .map((v) => (
-                  <tr key={v.id} className="border-b border-gray-800/50 hover:bg-gray-900/50">
+                  <tr
+                    key={v.id}
+                    className="border-b border-gray-800/50 hover:bg-gray-900/50"
+                  >
                     <td className="py-2">
                       <a
                         href={`https://nvd.nist.gov/vuln/detail/${v.cve_id}`}
@@ -135,7 +193,11 @@ export default async function ScanDetailPage({
                     </td>
                     <td className="py-2 font-mono text-xs">{v.cvss_score.toFixed(1)}</td>
                     <td className="py-2">
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${SEV_STYLES[v.severity]}`}>
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                          SEV_STYLES[v.severity]
+                        }`}
+                      >
                         {v.severity}
                       </span>
                     </td>

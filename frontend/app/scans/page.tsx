@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { api, type Scan } from "@/lib/api";
-
-export const revalidate = 10;
+import { cookies } from "next/headers";
+import { serverRequest, type Scan } from "@/lib/api";
 
 const STATUS_STYLES: Record<Scan["status"], string> = {
   done:    "bg-green-700 text-green-100",
@@ -11,9 +10,12 @@ const STATUS_STYLES: Record<Scan["status"], string> = {
 };
 
 export default async function ScansPage() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get("vuln-scanner-token")?.value ?? "";
+
   let scans: Scan[] = [];
   try {
-    scans = await api.scans.list();
+    scans = await serverRequest<Scan[]>("/scans", token);
   } catch {
     // backend unavailable at build time
   }
@@ -23,7 +25,13 @@ export default async function ScansPage() {
       <h1 className="text-2xl font-bold">Scans</h1>
 
       {scans.length === 0 ? (
-        <p className="text-gray-400">No scans yet. Trigger one from the <Link href="/assets" className="underline text-blue-400">Assets</Link> page.</p>
+        <p className="text-gray-400">
+          No scans yet. Trigger one from the{" "}
+          <Link href="/assets" className="underline text-blue-400">
+            Assets
+          </Link>{" "}
+          page.
+        </p>
       ) : (
         <table className="w-full text-sm">
           <thead>
@@ -40,17 +48,26 @@ export default async function ScansPage() {
             {scans.map((s) => (
               <tr key={s.id} className="border-b border-gray-800/50 hover:bg-gray-900/50">
                 <td className="py-2">
-                  <Link href={`/scans/${s.id}`} className="text-blue-400 hover:underline font-mono">
+                  <Link
+                    href={`/scans/${s.id}`}
+                    className="text-blue-400 hover:underline font-mono"
+                  >
                     #{s.id}
                   </Link>
                 </td>
                 <td className="py-2 font-mono">{s.target_ip}</td>
                 <td className="py-2">
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-semibold uppercase ${STATUS_STYLES[s.status]}`}>
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded-full font-semibold uppercase ${
+                      STATUS_STYLES[s.status]
+                    }`}
+                  >
                     {s.status}
                   </span>
                 </td>
-                <td className="py-2 text-gray-400">{s.duration_ms ? `${s.duration_ms}ms` : "—"}</td>
+                <td className="py-2 text-gray-400">
+                  {s.duration_ms ? `${s.duration_ms}ms` : "—"}
+                </td>
                 <td className="py-2 text-gray-400 text-xs">
                   {s.started_at ? new Date(s.started_at).toLocaleString() : "—"}
                 </td>

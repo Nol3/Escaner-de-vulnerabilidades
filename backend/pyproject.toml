@@ -17,6 +17,7 @@ dependencies = [
     "passlib[bcrypt]>=1.7",
     "python-multipart>=0.0.9",
     "weasyprint>=62",
+    "slowapi>=0.1.9",
 ]
 
 [project.optional-dependencies]

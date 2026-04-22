@@ -1,16 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 
 export default function TriggerScanPage({
   params,
 }: {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }) {
-  const router  = useRouter();
-  const assetId = Number(params.id);
+  const { id } = use(params);
+  const router = useRouter();
+  const assetId = Number(id);
 
   const [targetIp,   setTargetIp]   = useState("");
   const [portStart,  setPortStart]  = useState(1);
@@ -102,9 +103,7 @@ export default function TriggerScanPage({
           </label>
         </div>
 
-        {status === "error" && (
-          <p className="text-red-400 text-sm">{errMsg}</p>
-        )}
+        {status === "error" && <p className="text-red-400 text-sm">{errMsg}</p>}
 
         <div className="flex gap-3">
           <button

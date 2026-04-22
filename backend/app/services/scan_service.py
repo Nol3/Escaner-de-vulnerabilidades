@@ -37,6 +37,7 @@ class ScanService:
         if scan_obj:
             scan_obj.celery_task_id = task.id
             scan_obj.status         = ScanStatus.PENDING
+            await self._scan_repo._db.commit()
 
         return scan.id
 

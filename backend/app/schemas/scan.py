@@ -39,6 +39,17 @@ class ScanResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class VulnerabilityResponse(BaseModel):
+    id: int
+    cve_id: str
+    description: str
+    severity: str
+    cvss_score: float
+    published_date: str
+
+    model_config = {"from_attributes": True}
+
+
 class PortResultResponse(BaseModel):
     id: int
     port: int
@@ -46,16 +57,7 @@ class PortResultResponse(BaseModel):
     service: str
     version: str
     banner: str
-
-    model_config = {"from_attributes": True}
-
-
-class VulnerabilityResponse(BaseModel):
-    cve_id: str
-    description: str
-    severity: str
-    cvss_score: float
-    published_date: str
+    vulnerabilities: list[VulnerabilityResponse] = []
 
     model_config = {"from_attributes": True}
 
