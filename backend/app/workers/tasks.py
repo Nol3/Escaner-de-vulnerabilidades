@@ -79,6 +79,17 @@ def run_scan_task(
     asyncio.run(_run())
 
 
+def _smtp_send(msg) -> None:  # runs in thread executor
+    from app.core.config import settings
+    import smtplib
+
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port) as s:
+        s.starttls()
+        if settings.smtp_password:
+            s.login(settings.smtp_user, settings.smtp_password)
+        s.send_message(msg)
+
+
 async def _notify_critical(ports: list[dict], target_ip: str) -> None:
     from app.core.config import settings
     import httpx
@@ -87,17 +98,41 @@ async def _notify_critical(ports: list[dict], target_ip: str) -> None:
         cve
         for port in ports
         for cve in port.get("vulnerabilities", [])
-        if cve.get("severity") == "CRITICAL"
+        if getattr(cve.get("severity"), "value", cve.get("severity")) == "CRITICAL"
     ]
-    if not critical_cves or not settings.discord_webhook_url:
+    if not critical_cves:
         return
 
-    msg = f"**CRITICAL vulnerabilities found on {target_ip}**\n"
+    lines = [f"CRITICAL vulnerabilities found on {target_ip}"]
     for cve in critical_cves[:5]:
-        msg += f"• {cve['cve_id']} (CVSS {cve['cvss_score']}): {cve['description'][:100]}\n"
+        lines.append(
+            f"• {cve['cve_id']} (CVSS {cve['cvss_score']}): {cve['description'][:100]}"
+        )
+    plain_msg = "\n".join(lines)
 
     async with httpx.AsyncClient() as client:
-        await client.post(
-            settings.discord_webhook_url,
-            json={"content": msg},
-        )
+        if settings.discord_webhook_url:
+            await client.post(
+                settings.discord_webhook_url,
+                json={"content": f"**{lines[0]}**\n" + "\n".join(lines[1:])},
+            )
+
+    await _send_email_alert(plain_msg, target_ip)
+
+
+async def _send_email_alert(body: str, target_ip: str) -> None:
+    from app.core.config import settings
+    from email.message import EmailMessage
+
+    if not all([settings.smtp_host, settings.smtp_user, settings.alert_email_to]):
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = f"[VulnScanner] CRITICAL findings on {target_ip}"
+    msg["From"]    = settings.smtp_user
+    msg["To"]      = settings.alert_email_to
+    msg.set_content(body)
+
+    import asyncio
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, _smtp_send, msg)

@@ -88,6 +88,15 @@ curl http://localhost:8000/api/v1/scans/dashboard/risk
 - `Makefile` (common tasks)
 - `README.md` (full documentation)
 
+✅ Apr 22 fixes:
+- `scan_repo.save_results()` — now persists Vulnerability rows (was silently dropping CVEs)
+- `frontend/app/assets/[id]/scan/page.tsx` — trigger scan form (was a dead link)
+- `frontend/app/scans/[id]/page.tsx` — CVE table + PDF download button added
+- `frontend/lib/api.ts` — Vulnerability interface + PortResult.vulnerabilities field
+- `backend/app/workers/tasks.py` — email alerts via SMTP (alongside Discord)
+- `cve-mapper/cve_mapper.py` — standalone CLI tool (single/batch NVD lookup)
+- `backend/.env.example` — environment template
+
 ## Troubleshooting
 
 ### Services won't start

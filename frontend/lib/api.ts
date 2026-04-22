@@ -27,6 +27,15 @@ export interface Scan {
   celery_task_id: string;
 }
 
+export interface Vulnerability {
+  id: number;
+  cve_id: string;
+  description: string;
+  severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+  cvss_score: number;
+  published_date: string;
+}
+
 export interface PortResult {
   id: number;
   port: number;
@@ -34,6 +43,7 @@ export interface PortResult {
   service: string;
   version: string;
   banner: string;
+  vulnerabilities: Vulnerability[];
 }
 
 export interface ScanDetail extends Scan {

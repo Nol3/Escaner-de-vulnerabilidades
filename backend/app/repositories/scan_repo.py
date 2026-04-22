@@ -81,6 +81,23 @@ class ScanRepository:
                 banner  = p.get("banner", ""),
             )
             self._db.add(port_result)
+            await self._db.flush()  # obtain port_result.id before inserting children
+
+            for vuln_data in p.get("vulnerabilities", []):
+                sev = vuln_data.get("severity")
+                if hasattr(sev, "value"):
+                    sev = sev  # already Severity enum
+                else:
+                    from app.db.models.scan import Severity as _Sev
+                    sev = _Sev(sev) if isinstance(sev, str) else _Sev.NONE
+                self._db.add(Vulnerability(
+                    port_result_id = port_result.id,
+                    cve_id         = vuln_data.get("cve_id", ""),
+                    description    = vuln_data.get("description", ""),
+                    severity       = sev,
+                    cvss_score     = vuln_data.get("cvss_score", 0.0),
+                    published_date = vuln_data.get("published_date", ""),
+                ))
 
         await self._db.commit()
 
