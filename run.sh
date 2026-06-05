@@ -1,158 +1,130 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$REPO_ROOT/backend"
-FRONTEND_DIR="$REPO_ROOT/frontend"
-ENGINE_DIR="$REPO_ROOT/engine"
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m'
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
+log_ok()    { echo -e "${GREEN}[OK]${NC}   $*"; }
+log_info()  { echo -e "${BLUE}[..]${NC}   $*"; }
+log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
+log_error() { echo -e "${RED}[ERR]${NC}  $*"; exit 1; }
 
-log_info() { echo -e "${BLUE}ℹ${NC} $*"; }
-log_ok() { echo -e "${GREEN}✓${NC} $*"; }
-log_warn() { echo -e "${YELLOW}⚠${NC} $*"; }
-log_error() { echo -e "${RED}✗${NC} $*"; exit 1; }
+# ── Prerequisites ────────────────────────────────────────────────────────────
 
-# 1. Check prerequisites
 log_info "Checking prerequisites..."
 
-if ! command -v docker &> /dev/null; then
-  log_error "Docker not installed. Visit https://www.docker.com/products/docker-desktop"
-fi
+command -v docker &>/dev/null || log_error "Docker not installed. Visit https://docs.docker.com/get-docker/"
 log_ok "Docker found: $(docker --version)"
 
-if ! command -v docker-compose &> /dev/null; then
-  log_error "Docker Compose not installed"
-fi
-log_ok "Docker Compose found: $(docker-compose --version)"
+docker info &>/dev/null || log_error "Docker daemon not running. Start Docker Desktop and retry."
+log_ok "Docker daemon is running"
 
-# 2. Setup .env
+# Prefer docker compose (v2 plugin) over docker-compose (v1 standalone)
+if docker compose version &>/dev/null 2>&1; then
+    COMPOSE="docker compose"
+elif command -v docker-compose &>/dev/null; then
+    COMPOSE="docker-compose"
+    log_warn "Using legacy docker-compose v1. Consider upgrading to Docker Compose v2."
+else
+    log_error "Docker Compose not found. Install via: https://docs.docker.com/compose/install/"
+fi
+log_ok "Compose: $($COMPOSE version --short 2>/dev/null || $COMPOSE version)"
+
+# ── Environment setup ────────────────────────────────────────────────────────
+
 log_info "Setting up environment..."
 if [ ! -f "$BACKEND_DIR/.env" ]; then
-  log_warn "backend/.env not found, creating from .env.example"
-  cp "$BACKEND_DIR/.env.example" "$BACKEND_DIR/.env"
-  sed -i 's/^SECRET_KEY=.*/SECRET_KEY=scanner-dev-secret-key-min-32-chars-required/' "$BACKEND_DIR/.env"
-  log_ok "Created .env with defaults (update NVD_API_KEY, DISCORD_WEBHOOK_URL, etc.)"
+    if [ ! -f "$BACKEND_DIR/.env.example" ]; then
+        log_error "backend/.env.example not found. Check your repository is complete."
+    fi
+    cp "$BACKEND_DIR/.env.example" "$BACKEND_DIR/.env"
+    # Generate a random secret key if placeholder is still there
+    if command -v openssl &>/dev/null; then
+        RANDOM_KEY=$(openssl rand -hex 32)
+        if [[ "$(uname)" == "Darwin" ]]; then
+            sed -i '' "s/^SECRET_KEY=.*/SECRET_KEY=$RANDOM_KEY/" "$BACKEND_DIR/.env"
+        else
+            sed -i "s/^SECRET_KEY=.*/SECRET_KEY=$RANDOM_KEY/" "$BACKEND_DIR/.env"
+        fi
+    fi
+    log_warn "Created backend/.env from .env.example — update NVD_API_KEY when ready"
 else
-  log_ok "backend/.env already exists"
+    log_ok "backend/.env exists"
 fi
 
-# 3. Check docker-compose.yml platform compatibility
-log_info "Checking platform compatibility..."
-DOCKER_PLATFORM=$(docker info --format='{{json .OSType}}' | tr -d '"')
-if [[ "$DOCKER_PLATFORM" == "windows" ]] || [[ "$DOCKER_PLATFORM" == "darwin" ]]; then
-  log_warn "Running on $DOCKER_PLATFORM — network_mode: host not supported"
-  log_warn "Engine and Worker services may fail. Build locally with 'make' in engine/ instead."
-fi
+# ── Build & start ────────────────────────────────────────────────────────────
 
-# 4. Build and start services
-log_info "Building Docker images (this may take 2-3 minutes)..."
-docker-compose -f "$REPO_ROOT/docker-compose.yml" build --no-cache 2>&1 | grep -E "Successfully|error:" || true
+log_info "Building Docker images (2-3 min on first run)..."
+$COMPOSE -f "$REPO_ROOT/docker-compose.yml" build
+log_ok "Images built"
 
 log_info "Starting services..."
-docker-compose -f "$REPO_ROOT/docker-compose.yml" up -d
+$COMPOSE -f "$REPO_ROOT/docker-compose.yml" up -d
+log_ok "Services started"
 
-# 5. Wait for services
-log_info "Waiting for services to be healthy..."
-RETRIES=30
-RETRY_COUNT=0
+# ── Wait for backend ─────────────────────────────────────────────────────────
+# Compose already handles: postgres healthy → backend starts → alembic upgrade head → uvicorn
+# We just wait for the /health/live probe to confirm the app is up.
 
-wait_for_service() {
-  local name=$1
-  local port=$2
-  local path=${3:-""}
-  local expected_status=${4:-"200"}
-
-  while [ $RETRY_COUNT -lt $RETRIES ]; do
-    if [ -z "$path" ]; then
-      if nc -z localhost "$port" 2>/dev/null; then
-        log_ok "$name is ready (port $port)"
-        return 0
-      fi
-    else
-      RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:$port$path" 2>/dev/null || echo "000")
-      if [ "$RESPONSE" = "$expected_status" ]; then
-        log_ok "$name is ready ($path returned $RESPONSE)"
-        return 0
-      fi
+log_info "Waiting for Backend API (migrations run automatically)..."
+MAX_WAIT=120
+ELAPSED=0
+until curl -sf http://localhost:8000/health/live -o /dev/null; do
+    sleep 3
+    ELAPSED=$((ELAPSED + 3))
+    if [ "$ELAPSED" -ge "$MAX_WAIT" ]; then
+        echo ""
+        log_error "Backend did not start in ${MAX_WAIT}s. Check logs: $COMPOSE logs backend"
     fi
-    RETRY_COUNT=$((RETRY_COUNT + 1))
-    echo -ne "\rWaiting for $name... ($RETRY_COUNT/$RETRIES)"
-    sleep 2
-  done
-
-  log_error "$name failed to start after ${RETRIES}0 seconds"
-}
-
-wait_for_service "PostgreSQL" 5432
-RETRY_COUNT=0
-wait_for_service "Redis" 6379
-RETRY_COUNT=0
-wait_for_service "Backend API" 8000 "/health" "200"
-RETRY_COUNT=0
-wait_for_service "Frontend" 3000 "/" "200"
-
-# 6. Run migrations
-log_info "Running database migrations..."
-docker-compose -f "$REPO_ROOT/docker-compose.yml" exec -T backend \
-  uv run alembic upgrade head 2>&1 | tail -5
-log_ok "Migrations completed"
-
-# 7. Health checks
-log_info "Running health checks..."
-
-# Backend health
-BACKEND_HEALTH=$(curl -s http://localhost:8000/health 2>/dev/null | grep -o "ok" || echo "failed")
-if [ "$BACKEND_HEALTH" = "ok" ]; then
-  log_ok "Backend is healthy"
-else
-  log_error "Backend health check failed"
-fi
-
-# Check database connectivity
-DB_CHECK=$(docker-compose -f "$REPO_ROOT/docker-compose.yml" exec -T backend \
-  uv run python -c "import asyncio; from app.db.session import engine; print('ok')" 2>&1 | grep -o "ok" || echo "failed")
-if [ "$DB_CHECK" = "ok" ]; then
-  log_ok "Database connection successful"
-else
-  log_warn "Database check failed (migrations may not have run)"
-fi
-
-# Frontend build check
-if curl -s http://localhost:3000 | grep -q "VulnScanner"; then
-  log_ok "Frontend is serving correctly"
-else
-  log_warn "Frontend may not be fully ready"
-fi
-
-# 8. Print status and URLs
+    printf "\r  waiting... %ds / %ds" "$ELAPSED" "$MAX_WAIT"
+done
 echo ""
-echo -e "${GREEN}════════════════════════════════════════════════════════════${NC}"
-echo -e "${GREEN}✓ Vulnerability Scanner is running!${NC}"
-echo -e "${GREEN}════════════════════════════════════════════════════════════${NC}"
+log_ok "Backend API is ready"
+
+# ── Wait for frontend ────────────────────────────────────────────────────────
+
+log_info "Waiting for Frontend..."
+ELAPSED=0
+until curl -sf http://localhost:3000 -o /dev/null; do
+    sleep 3
+    ELAPSED=$((ELAPSED + 3))
+    if [ "$ELAPSED" -ge "$MAX_WAIT" ]; then
+        log_warn "Frontend slow to start — try http://localhost:3000 in a moment"
+        break
+    fi
+    printf "\r  waiting... %ds / %ds" "$ELAPSED" "$MAX_WAIT"
+done
 echo ""
-echo -e "🌐 Frontend:       ${BLUE}http://localhost:3000${NC}"
-echo -e "🔌 Backend API:    ${BLUE}http://localhost:8000${NC}"
-echo -e "📚 API Docs:       ${BLUE}http://localhost:8000/docs${NC}"
-echo -e "💾 PostgreSQL:     localhost:5432 (user: scanner, password: scanner)"
-echo -e "🔄 Redis:          localhost:6379"
+log_ok "Frontend is ready"
+
+# ── Status ───────────────────────────────────────────────────────────────────
+
+echo ""
+echo -e "${GREEN}══════════════════════════════════════════════════════${NC}"
+echo -e "${GREEN}  Vulnerability Scanner is running!${NC}"
+echo -e "${GREEN}══════════════════════════════════════════════════════${NC}"
+echo ""
+echo -e "  Frontend:     ${BLUE}http://localhost:3000${NC}"
+echo -e "  Backend API:  ${BLUE}http://localhost:8000${NC}"
+echo -e "  API Docs:     ${BLUE}http://localhost:8000/docs${NC}"
+echo -e "  Health:       ${BLUE}http://localhost:8000/health/ready${NC}"
 echo ""
 echo -e "${YELLOW}Useful commands:${NC}"
-echo -e "  View logs:          ${BLUE}docker-compose logs -f${NC}"
-echo -e "  Backend logs:       ${BLUE}docker-compose logs -f backend${NC}"
-echo -e "  Worker logs:        ${BLUE}docker-compose logs -f worker${NC}"
-echo -e "  Stop services:      ${BLUE}docker-compose down${NC}"
-echo -e "  Full cleanup:       ${BLUE}docker-compose down -v${NC}"
+echo -e "  $COMPOSE logs -f              # all logs"
+echo -e "  $COMPOSE logs -f backend      # backend only"
+echo -e "  $COMPOSE logs -f worker       # celery worker"
+echo -e "  $COMPOSE ps                   # service status"
+echo -e "  $COMPOSE down                 # stop"
+echo -e "  $COMPOSE down -v              # stop + delete volumes"
 echo ""
-echo -e "${YELLOW}First run checklist:${NC}"
-echo -e "  [ ] Update backend/.env with your NVD_API_KEY from https://nvd.nist.gov/developers/request-an-api-key"
-echo -e "  [ ] (Optional) Add DISCORD_WEBHOOK_URL for vulnerability alerts"
-echo -e "  [ ] Navigate to http://localhost:3000"
-echo -e "  [ ] Create an asset (e.g., 192.168.1.0/24)"
-echo -e "  [ ] Trigger a scan and view results"
+echo -e "${YELLOW}Dev mode (hot reload):${NC}"
+echo -e "  $COMPOSE -f docker-compose.yml -f docker-compose.override.yml up"
 echo ""
+
+# Open browser if possible
+if command -v xdg-open &>/dev/null; then
+    xdg-open http://localhost:3000 &>/dev/null &
+elif command -v open &>/dev/null; then
+    open http://localhost:3000 &>/dev/null &
+fi

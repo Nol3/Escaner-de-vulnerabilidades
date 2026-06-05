@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 # Vulnerability Scanner
-=======
-# Escáner de Vulnerabilidades 
->>>>>>> ceecea96106fa6c2083f9121965705c9fc29b862
 
 Enterprise-grade network vulnerability scanner combining raw socket C engine, Python async backend, and Next.js dashboard.
 

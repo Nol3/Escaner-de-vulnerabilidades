@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import settings
 
@@ -18,6 +19,13 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     beat_schedule={
-        # Placeholder — schedules created dynamically via API
+        "mark-stale-scans-every-5min": {
+            "task": "app.workers.tasks.mark_stale_scans",
+            "schedule": crontab(minute="*/5"),
+        },
+        "run-scheduled-scans-every-minute": {
+            "task": "app.workers.tasks.run_scheduled_scans",
+            "schedule": crontab(minute="*"),
+        },
     },
 )

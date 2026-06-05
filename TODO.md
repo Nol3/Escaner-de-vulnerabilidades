@@ -344,23 +344,156 @@ async def run_migrations():
 
 ## CHECKLIST FINAL
 
-- [x] Tests integración con auth (`auth_headers` fixture) — PENDIENTE fix #1
-- [x] Rate limiting en `/auth/login` — PENDIENTE fix #2
-- [x] Refresh token o TTL extendido — PENDIENTE fix #3
-- [x] `NewAssetForm` llama `router.refresh()` — PENDIENTE fix #4
-- [ ] Stale scan recovery (beat task)
-- [ ] CVE cache en Redis
-- [ ] Cookie con flag `Secure` en producción
-- [ ] Engine service eliminado o documentado en compose
-- [ ] Password admin con hash bcrypt
-- [ ] Validación de IP objetivo (no loopback/localhost)
-- [ ] Auto-refresh en `/scans`
-- [ ] Página de detalle de asset con historial
-- [ ] `loading.tsx` en rutas Server Component
-- [ ] Cancelación de scan (API + UI)
-- [ ] `docker-compose.override.yml` para dev
-- [ ] Tests integración contra PostgreSQL real
-- [ ] `docker-compose.prod.yml` con Traefik labels
-- [ ] Resource limits en worker
-- [ ] `SCAN_TIMEOUT_SECONDS` configurable
-- [ ] Tests usan Alembic, no `create_all`
+- [x] Tests integración con auth (`auth_headers` fixture en `conftest.py`)
+- [x] Rate limiting en `/auth/login` (`5/minute`)
+- [x] Refresh token completo — JWT separado `type:refresh` (7d), endpoint `POST /auth/refresh`, auto-retry en 401 en `api.ts`, `setTokens` en login page
+- [x] `NewAssetForm` llama `router.refresh()`
+- [x] Stale scan recovery (beat task `mark_stale_scans` cada 5 min)
+- [x] CVE cache en Redis (TTL 24h, `cve_service._cache_{get,set}`)
+- [x] Cookie con flag `Secure` en producción (detecta `https:`)
+- [x] Engine service eliminado del compose (embebido en worker)
+- [x] Password admin con hash bcrypt (`ADMIN_PASSWORD_HASH` + CLI helper)
+- [x] Validación de IP objetivo — rechaza loopback/link-local/multicast/reserved
+- [x] Auto-refresh en `/scans` (polling 10s, Client Component)
+- [x] Página de detalle de asset con historial (`/assets/[id]`)
+- [x] `loading.tsx` en `/assets`, `/scans`, `/` (dashboard)
+- [x] Cancelación de scan (`DELETE /scans/{id}` + botón UI)
+- [x] `docker-compose.override.yml` para dev (hot-reload backend + frontend)
+- [x] Tests integración contra PostgreSQL real — `testcontainers[postgres]>=4.0` instalado; `conftest.py` usa `PostgresContainer("postgres:16-alpine")` en `pytest_sessionstart` + Alembic `upgrade head`. Requiere Docker Desktop corriendo.
+- [x] `docker-compose.prod.yml` — **sin labels Traefik manuales** (Dokploy los gestiona, por regla de CLAUDE.md)
+- [x] Resource limits en worker (`mem_limit: 512m`, `cpus: 2.0`) y beat (`128m` / `0.5`)
+- [x] `SCAN_TIMEOUT_SECONDS` configurable (`settings.scan_timeout_seconds`)
+- [x] Tests usan Alembic (`command.upgrade(cfg, "head")` en `run_migrations` fixture)
+
+## Cleanup tasks (2026-04-24 session)
+
+- [x] `verify_token` + `HTTPBearer` → `app/api/deps.py` (extraído de security.py)
+- [x] `api.auth.login()` centraliza fetch login (login page delega a api.auth)
+- [x] Auth Pydantic schemas → `app/schemas/auth.py` (LoginRequest, TokenResponse, etc.)
+- [x] `conftest.py` limpio: `make_url().set()` + `pytest.StashKey` (sin module globals)
+
+---
+
+## Pendiente de aprobación
+
+**V1 completo**: 20 items + 4 cleanup tasks ✅
+**Audit iniciado**: 24 issues A1-A24 por revisar + 18 features F1-F18 roadmap
+
+---
+
+# AUDIT — Issues identificados (2026-04-24)
+
+## CRÍTICOS — Acción inmediata
+
+- [x] **A1. Auth endpoints sin tests** — `tests/integration/test_auth_api.py` creado con 11 casos: login válido/inválido, refresh válido/inválido/expirado/access-as-refresh, endpoint protegido sin/con token. `conftest.py` separa `client` (auth bypass) vs `anon_client` (auth real).
+- [x] **A2. Bare except en ScanService.cancel_scan** — Cambiado a `except (ConnectionError, OSError, TimeoutError)` + `logger.warning` con task_id y exc details.
+- [x] **A3. Health endpoint fake** — `/health/live` (sin I/O) y `/health/ready` (DB ping + Redis ping, 503 si degraded). `/health` mantenido como alias backward-compatible.
+- [x] **A4. CVE service crash on NVD error** — `_fetch_nvd_with_retry()` con exponential backoff en 429/timeout/ConnectError (3 retries, 2s base). JSON parse errors también manejados.
+- [x] **A5. Private IP validation** — Ya presente loopback/link-local/multicast/reserved. `is_private` NO bloqueado (scanner corporativo necesita 10.x/192.168.x). + port range validation (`port_start <= port_end`, `1..65535`).
+- [x] **A6. Scan service rompe encapsulation** — Nuevo `ScanRepository.attach_task_and_mark_pending(scan_id, task_id)`. Zero `_db` direct access en service layer.
+
+## MEJORAS — Siguiente sprint (Tier 1)
+
+- [x] **A7. Error boundaries en frontend** — `app/error.tsx` + `app/assets/error.tsx` + `app/scans/error.tsx` con Retry + link a Dashboard.
+- [x] **A8. Validación asset_id en scan trigger** — `repo.get_by_id(asset_id)` en `trigger_scan` endpoint; 404 si no existe.
+- [x] **A9. API response envelope standard** — `APIResponse[T]` genérico en `schemas/response.py`; todos los endpoints v1 retornan `ok(data)`; frontend extrae `.data` en `request<T>`, `serverRequest<T>`, `loginRequest`, y `refreshAccessToken`.
+- [x] **A10. Rate limiter diferenciado** — `/auth/login` 5/min, `/scans/assets/*/scan` 10/min autenticado. Ya implementado.
+- [ ] **A11. Pagination cursor-based** — Offset no escalable con inserts/deletes concurrentes. Cambiar a keyset: `?last_id=123&limit=20`.
+- [x] **A12. Asset metadata en API** — `AssetResponse` añade `last_scanned_at`, `latest_scan_status`, `vulnerability_count`; repo usa subquery para latest scan + vuln count; assets page muestra columnas "Last scan" y "Vulns".
+- [ ] **A13. Search + filter UI** — `/scans`, `/assets` sin search, sort, filter. Agregar: `?q=subnet&severity=CRITICAL&status=running`. Frontend: Combobox + debounce.
+- [x] **A14. Scan cancel race condition** — `cancel_atomic()` en repo usa `.with_for_update()`; check+mark FAILED en una transacción; revoke Celery fuera del lock.
+- [ ] **A15. Structured logging + trace_id** — Logging básico, imposible correlate requests. Integrar `structlog` con `trace_id`, `user`, `scan_id` en cada log.
+- [x] **A16. CVE cache timeout handling** — `cve_cache_ttl_seconds: int = 86400` en `config.py`; `_cache_set` usa `settings.cve_cache_ttl_seconds`. Error handling ya existía (`log.warning` en SETEX).
+- [ ] **A17. Live scan updates (WebSocket)** — Frontend pollea cada 5s. Implementar `ws://backend/ws/scans/{id}` con fallback a polling + ETag.
+- [x] **A18. Password validation strict** — `_check_password` rechaza plaintext en producción (`debug=False`); log warning + instrucción para generar hash.
+- [x] **A19. Port range validation** — Completado en A5: `Field(ge=1, le=65535)` + `@model_validator` `port_start <= port_end`.
+- [x] **A20. DB timestamps timezone-aware** — Todos los campos `DateTime(timezone=True)` ya en modelo. Default `datetime.now(timezone.utc)`.
+- [x] **A21. CORS per-environment** — `allowed_origins: list[str]` en `settings`; `main.py` usa `settings.allowed_origins`. Ya implementado.
+- [x] **A22. Asset label optional handling** — `AssetCreate.label: str | None = None`; repo convierte `None → ""`; UI muestra `label || subnet`.
+- [x] **A23. Celery beat error handling** — `mark_stale_scans` usa `autoretry_for=(Exception,)`, `max_retries=3`, `default_retry_delay=60`; logger.info en éxito.
+- [x] **A24. Soft-delete assets** — `is_deleted`/`deleted_at` en modelo; migración `0002`; `soft_delete()` en repo; `DELETE /assets/{id}` endpoint; `DeleteAssetButton` en frontend con confirm dialog.
+
+---
+
+# Features propuestas — Roadmap post-v1
+
+Ordenadas por impacto y ajuste al stack actual (FastAPI + Celery + Next.js + Postgres + Redis + WeasyPrint).
+
+## Alto impacto
+
+### F1. Scans programados (recurring)
+Cron por asset: "escanea esta subnet cada 24h a las 3am". Extiende `celery_app.beat_schedule` con tareas dinámicas desde DB. Modelo nuevo `ScanSchedule(asset_id, cron_expr, enabled)`. Endpoint `POST /assets/{id}/schedule`, UI en detalle de asset.
+
+### F2. Notificaciones email/webhook en CVE crítico
+Tras cada scan, Celery task `notify_critical_findings` que:
+- Email vía `aiosmtplib` con plantilla Jinja si hay CVE `CRITICAL` (CVSS ≥ 9.0)
+- POST JSON a webhook URL configurable (Slack/Discord/Teams compatible)
+- Dedup: no renotificar si la misma CVE+asset ya se notificó en las últimas 24h (Redis set)
+
+### F3. Export PDF/CSV de reports
+`reports.py` + WeasyPrint ya existen. Completar:
+- `GET /scans/{id}/report.pdf` — ejecutivo + técnico
+- `GET /scans/{id}/report.csv` — plano para BI/Excel
+- Plantilla HTML con logo, portada, tabla CVE, gráfico de severidad
+
+### F4. Diff entre scans
+`GET /assets/{id}/scans/diff?from={scan_a}&to={scan_b}` → devuelve:
+- `new_vulnerabilities[]` — aparecidas en `to`
+- `resolved_vulnerabilities[]` — solo en `from`
+- `new_ports[]`, `closed_ports[]`
+UI: nueva pestaña "Changes" en detalle de asset con vista lado a lado.
+
+### F5. Enrichment con EPSS + CISA KEV
+Prioriza por probabilidad real de explotación, no solo CVSS:
+- **EPSS** (FIRST.org): probabilidad 0–1 de que la CVE sea explotada en 30 días
+- **CISA KEV** (Known Exploited Vulnerabilities): boolean, CVE ya activamente explotada
+Cache Redis 24h (mismo patrón que `cve_service`). Badge rojo "KEV" en la UI.
+
+### F6. Asset discovery (network sweep)
+Nuevo endpoint `POST /assets/{id}/discover` que lanza Celery task con `nmap -sn` sobre la subnet. Crea sub-assets tipo `host` bajo la subnet (nuevo campo `parent_asset_id`). Botón "Discover hosts" en detalle de asset.
+
+### F7. Tags y filtros en assets
+Tabla `tags(id, name, color)` + `asset_tags(asset_id, tag_id)` M:N. Facet UI con filtrado en listado de assets. Ejemplo: `env:prod`, `owner:infra`, `pci`.
+
+## Medio impacto
+
+### F8. Webhooks salientes configurables
+Tabla `webhooks(url, events[], secret)`. Eventos: `scan.completed`, `scan.failed`, `vulnerability.critical`. Firma HMAC-SHA256 en header `X-Signature`. UI admin para gestionar.
+
+### F9. API keys para integraciones
+Además de JWT user, soporte `X-API-Key` con scope limitado (solo lectura o disparar scans). Tabla `api_keys(key_hash, name, scopes[], last_used_at)`. Útil para CI/CD y scripts.
+
+### F10. Audit log
+Tabla `audit_events(user, action, resource, timestamp, ip, metadata)`. Middleware FastAPI que registra mutaciones (`POST`/`PUT`/`DELETE`). Vista `/admin/audit` paginada.
+
+### F11. Dashboard con tendencia histórica
+Gráfico `recharts` en `/` con:
+- CVE críticas por semana (últimas 12)
+- Assets scanneados por día
+- Top 10 CVEs por frecuencia en el estate
+
+### F12. Bulk asset import (CSV / CIDR list)
+`POST /assets/bulk` acepta CSV con columnas `subnet,label,tags`. UI con drag-and-drop en `/assets`.
+
+### F13. RBAC multi-usuario
+Hoy solo admin único. Roles: `admin` (todo), `operator` (scan + read), `viewer` (read-only). Tabla `users` con `role` enum. JWT lleva el rol en claim. Decorador `@requires_role("admin")` en endpoints sensibles.
+
+### F14. MFA TOTP para admin
+`pyotp` + QR en `/settings/mfa`. Flag `mfa_enabled` en user, verificación post-login vía `POST /auth/mfa/verify`.
+
+## Ops / Observabilidad
+
+### F15. Prometheus `/metrics`
+`prometheus-fastapi-instrumentator`. Métricas clave: request latency, scan duration, CVE lookups, queue depth Celery.
+
+### F16. Structured logging JSON
+`structlog` con formatter JSON. Logs con `trace_id`, `user_id`, `scan_id`. Compatible con Loki/Datadog.
+
+### F17. Healthchecks separados
+- `GET /health/live` — proceso arriba (sin tocar DB/Redis)
+- `GET /health/ready` — DB + Redis reachable, migraciones al día
+Usados por Kubernetes/Dokploy probes.
+
+### F18. Rate limit global configurable por endpoint
+Centralizar límites en `settings` (`config.py`) en vez de hardcoded en decoradores. Permite ajuste por entorno sin redeploy.
+

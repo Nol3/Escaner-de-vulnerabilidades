@@ -16,7 +16,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <a href="/" className="text-sm hover:text-white transition-colors">Dashboard</a>
           <a href="/assets" className="text-sm hover:text-white transition-colors">Assets</a>
           <a href="/scans" className="text-sm hover:text-white transition-colors">Scans</a>
-          <LogoutButton />
+          <div className="ml-auto flex items-center gap-4">
+            <a href="/settings" className="text-sm text-gray-400 hover:text-white transition-colors">Settings</a>
+            <LogoutButton />
+          </div>
         </nav>
         <main className="p-6">{children}</main>
       </body>

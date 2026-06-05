@@ -1,11 +1,8 @@
 services:
-  engine:
-    build: ./engine
-    cap_add:
-      - NET_RAW
-      - NET_ADMIN
-    volumes:
-      - scan_output:/tmp/scans
+  # NOTE: the standalone `engine` service was removed — the vuln-scanner binary
+  # is now embedded in the worker image via multi-stage build. Re-enable with
+  # `docker compose run --rm -it worker vuln-scanner <args>` if you need to
+  # invoke it manually for debugging.
 
   backend:
     build:
@@ -24,6 +21,17 @@ services:
         condition: service_healthy
     volumes:
       - scan_output:/tmp/scans
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   worker:
     build:
@@ -41,11 +49,18 @@ services:
     cap_add:
       - NET_RAW
       - NET_ADMIN
+    mem_limit: 512m
+    cpus: 2.0
     healthcheck:
       test: ["CMD", "uv", "run", "celery", "-A", "app.workers.celery_app", "inspect", "ping"]
       interval: 30s
       timeout: 10s
       retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   beat:
     build:
@@ -57,11 +72,18 @@ services:
       --loglevel=info --pidfile=/tmp/celerybeat.pid
     depends_on:
       - redis
+    mem_limit: 128m
+    cpus: 0.5
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/celerybeat.pid && kill -0 $(cat /tmp/celerybeat.pid) 2>/dev/null"]
       interval: 30s
       timeout: 10s
       retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   frontend:
     build: ./frontend
@@ -69,6 +91,11 @@ services:
       - "3000:3000"
     depends_on:
       - backend
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   postgres:
     image: postgres:16-alpine
@@ -83,15 +110,29 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
 volumes:
   pg_data:
   scan_output:
+  redis_data:

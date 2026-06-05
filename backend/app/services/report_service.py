@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -82,3 +84,23 @@ def generate_report_html(scan: Scan) -> str:
 def generate_pdf(scan: Scan) -> bytes:
     html_content = generate_report_html(scan)
     return HTML(string=html_content).write_pdf()
+
+
+def generate_csv(scan: Scan) -> bytes:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "port", "state", "service", "version",
+        "cve_id", "severity", "cvss_score", "published_date", "description",
+    ])
+    for port in scan.ports:
+        if port.state == "open" and port.vulnerabilities:
+            for vuln in port.vulnerabilities:
+                writer.writerow([
+                    port.port, port.state, port.service, port.version,
+                    vuln.cve_id, vuln.severity.value, vuln.cvss_score,
+                    vuln.published_date, vuln.description,
+                ])
+        elif port.state == "open":
+            writer.writerow([port.port, port.state, port.service, port.version, "", "", "", "", ""])
+    return output.getvalue().encode("utf-8")

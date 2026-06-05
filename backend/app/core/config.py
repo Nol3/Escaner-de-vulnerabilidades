@@ -15,10 +15,17 @@ class Settings(BaseSettings):
 
     # Admin credentials
     admin_username: str = "admin"
-    admin_password: str = "changeme"
+    # Plaintext is legacy / fallback. Prefer admin_password_hash.
+    admin_password: str = ""
+    # bcrypt hash — generate: python -m app.cli.hash_password <password>
+    admin_password_hash: str = ""
 
     # CORS — JSON list in .env: ALLOWED_ORIGINS=["http://localhost:3000"]
     allowed_origins: list[str] = ["http://localhost:3000"]
+
+    # Scan execution
+    scan_timeout_seconds: int = 300
+    stale_scan_minutes: int = 10
 
     # Database
     database_url: str  # postgresql+asyncpg://...
@@ -31,6 +38,7 @@ class Settings(BaseSettings):
     # NVD API
     nvd_api_key: str = ""
     nvd_api_url: str = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+    cve_cache_ttl_seconds: int = 86400
 
     # Notifications
     discord_webhook_url: str = ""

@@ -2,12 +2,15 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { setToken } from "@/lib/auth";
+import { api } from "@/lib/api";
+import { setTokens } from "@/lib/auth";
 
 export default function LoginPage() {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [needTotp, setNeedTotp] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -17,23 +20,21 @@ export default function LoginPage() {
     setError("");
 
     try {
-      const res = await fetch("/api/v1/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.detail ?? "Login failed");
-      }
-
-      const { access_token } = await res.json();
-      setToken(access_token);
+      const { access_token, refresh_token } = await api.auth.login(
+        username,
+        password,
+        needTotp ? totpCode : undefined,
+      );
+      setTokens(access_token, refresh_token);
       router.push("/");
-      router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      const msg = err instanceof Error ? err.message : "Login failed";
+      if (msg.includes("TOTP") && !needTotp) {
+        setNeedTotp(true);
+        setError("Two-factor code required");
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -72,6 +73,27 @@ export default function LoginPage() {
             />
           </div>
 
+          {needTotp && (
+            <div>
+              <label className="block text-sm text-gray-400 mb-1">
+                Authenticator code
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ""))}
+                placeholder="000000"
+                className="w-full rounded-lg border border-yellow-700 bg-gray-950 px-3 py-2 text-sm tracking-widest focus:outline-none focus:ring-1 focus:ring-yellow-500"
+              />
+            </div>
+          )}
+
           {error && <p className="text-red-400 text-sm">{error}</p>}
 
           <button
@@ -79,7 +101,7 @@ export default function LoginPage() {
             disabled={loading}
             className="w-full rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 py-2 text-sm font-semibold transition-colors"
           >
-            {loading ? "Signing in…" : "Sign in"}
+            {loading ? "Signing in…" : needTotp ? "Verify & sign in" : "Sign in"}
           </button>
         </form>
       </div>

@@ -1,0 +1,31 @@
+# Development override: hot-reload for backend + frontend.
+# Compose auto-merges this with docker-compose.yml when present.
+# Disable in prod by passing: docker compose -f docker-compose.yml -f docker-compose.prod.yml up
+
+services:
+  backend:
+    environment:
+      DEBUG: "true"
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+      - scan_output:/tmp/scans
+    command: >
+      sh -c "uv run alembic upgrade head &&
+             uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000"
+
+  worker:
+    volumes:
+      - ./backend/app:/app/app
+      - scan_output:/tmp/scans
+    # Celery autoreload is flaky; restart worker manually on code changes:
+    #   docker compose restart worker
+
+  frontend:
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    command: npm run dev
+    environment:
+      NODE_ENV: development

@@ -1,10 +1,11 @@
 import { cookies } from "next/headers";
 import { serverRequest, type RiskSummary } from "@/lib/api";
+import { ACCESS_COOKIE_NAME } from "@/lib/auth";
 import { RiskChart } from "@/components/features/RiskChart";
 
 export default async function DashboardPage() {
   const cookieStore = await cookies();
-  const token = cookieStore.get("vuln-scanner-token")?.value ?? "";
+  const token = cookieStore.get(ACCESS_COOKIE_NAME)?.value ?? "";
 
   let risk: RiskSummary | null = null;
   try {

@@ -15,11 +15,34 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-DB_URL = (
-    f"postgresql+asyncpg://{os.environ['DB_USER']}:{os.environ['DB_PASS']}"
-    f"@{os.environ.get('DB_HOST', 'localhost')}:{os.environ.get('DB_PORT', '5432')}"
-    f"/{os.environ.get('DB_NAME', 'vuln_scanner')}"
-)
+
+def _resolve_db_url() -> str:
+    # Highest precedence: explicit DATABASE_URL (used by tests / CI).
+    env_url = os.environ.get("DATABASE_URL")
+    if env_url:
+        return env_url
+
+    # Next: Pydantic settings (resolves from backend/.env).
+    try:
+        from app.core.config import settings
+
+        if settings.database_url:
+            return settings.database_url
+    except Exception:
+        pass
+
+    # Fallback: legacy DB_USER/DB_PASS/... form.
+    if "DB_USER" in os.environ and "DB_PASS" in os.environ:
+        return (
+            f"postgresql+asyncpg://{os.environ['DB_USER']}:{os.environ['DB_PASS']}"
+            f"@{os.environ.get('DB_HOST', 'localhost')}:{os.environ.get('DB_PORT', '5432')}"
+            f"/{os.environ.get('DB_NAME', 'vuln_scanner')}"
+        )
+
+    raise RuntimeError("No database URL available for Alembic (set DATABASE_URL).")
+
+
+DB_URL = _resolve_db_url()
 
 
 def run_migrations_offline() -> None:

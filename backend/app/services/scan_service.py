@@ -1,16 +1,12 @@
 from __future__ import annotations
 
-import json
-import subprocess
-import tempfile
-from datetime import datetime, timezone
-from pathlib import Path
+import structlog
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models.scan import ScanStatus
 from app.repositories.scan_repo import AssetRepository, ScanRepository
-from app.services.cve_service import enrich_with_cves
+
+logger = structlog.get_logger(__name__)
 
 
 class ScanService:
@@ -33,19 +29,39 @@ class ScanService:
         task = run_scan_task.delay(
             scan.id, target_ip, port_start, port_end, banner_grab, udp
         )
-        scan_obj = await self._scan_repo.get_by_id(scan.id)
-        if scan_obj:
-            scan_obj.celery_task_id = task.id
-            scan_obj.status         = ScanStatus.PENDING
-            await self._scan_repo._db.commit()
+        await self._scan_repo.attach_task_and_mark_pending(scan.id, task.id)
 
         return scan.id
 
     async def get_scan(self, scan_id: int):
         return await self._scan_repo.get_by_id(scan_id)
 
-    async def list_scans(self, limit: int = 100, offset: int = 0):
-        return await self._scan_repo.get_all(limit=limit, offset=offset)
+    async def list_scans(
+        self,
+        limit: int = 50,
+        cursor: int | None = None,
+        status: str | None = None,
+        target_ip: str | None = None,
+    ) -> tuple[list, int | None]:
+        return await self._scan_repo.get_all(
+            limit=limit, cursor=cursor, status=status, target_ip=target_ip
+        )
+
+    async def list_scans_by_asset(self, asset_id: int, limit: int = 100):
+        return await self._scan_repo.get_by_asset(asset_id, limit=limit)
 
     async def get_risk_summary(self):
         return await self._scan_repo.risk_summary()
+
+    async def cancel_scan(self, scan_id: int) -> bool:
+        """Atomically check+mark FAILED, then revoke Celery task."""
+        task_id = await self._scan_repo.cancel_atomic(scan_id)
+        if task_id is None:
+            return False
+        if task_id:
+            try:
+                from app.workers.celery_app import celery_app
+                celery_app.control.revoke(task_id, terminate=True, signal="SIGKILL")
+            except (ConnectionError, OSError, TimeoutError) as exc:
+                logger.warning("Celery revoke failed for task %s: %s", task_id, exc)
+        return True

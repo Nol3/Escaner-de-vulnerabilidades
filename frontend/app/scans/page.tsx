@@ -1,6 +1,8 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { cookies } from "next/headers";
-import { serverRequest, type Scan } from "@/lib/api";
+import { api, type Scan } from "@/lib/api";
 
 const STATUS_STYLES: Record<Scan["status"], string> = {
   done:    "bg-green-700 text-green-100",
@@ -9,20 +11,52 @@ const STATUS_STYLES: Record<Scan["status"], string> = {
   failed:  "bg-red-700 text-red-100",
 };
 
-export default async function ScansPage() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get("vuln-scanner-token")?.value ?? "";
+const POLL_INTERVAL_MS = 10_000;
 
-  let scans: Scan[] = [];
-  try {
-    scans = await serverRequest<Scan[]>("/scans", token);
-  } catch {
-    // backend unavailable at build time
+export default function ScansPage() {
+  const [scans, setScans] = useState<Scan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function load() {
+      try {
+        const data = await api.scans.list();
+        if (!active) return;
+        setScans(data);
+        setError(null);
+      } catch (e) {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : "Failed to load scans");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    load();
+    const interval = setInterval(load, POLL_INTERVAL_MS);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  if (loading) {
+    return <p className="text-gray-400 animate-pulse">Loading scans…</p>;
   }
 
   return (
     <div className="space-y-6 max-w-5xl">
-      <h1 className="text-2xl font-bold">Scans</h1>
+      <div className="flex items-baseline justify-between">
+        <h1 className="text-2xl font-bold">Scans</h1>
+        <span className="text-xs text-gray-500">Auto-refresh every 10s</span>
+      </div>
+
+      {error && (
+        <p className="text-xs text-red-400">{error}</p>
+      )}
 
       {scans.length === 0 ? (
         <p className="text-gray-400">

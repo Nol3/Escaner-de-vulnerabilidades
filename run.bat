@@ -5,170 +5,159 @@ cd /d "%~dp0"
 set REPO_ROOT=%CD%
 set BACKEND_DIR=%REPO_ROOT%\backend
 
-echo Checking prerequisites...
+echo.
+echo [..] Checking prerequisites...
 
-REM Check Docker CLI exists
+REM ── Docker CLI ──────────────────────────────────────────────────────────────
+
 docker --version >nul 2>&1
 if errorlevel 1 (
-    echo [ERROR] Docker not installed. Visit https://www.docker.com/products/docker-desktop
-    pause
-    exit /b 1
+    echo [ERR] Docker not installed. Visit https://docs.docker.com/get-docker/
+    pause & exit /b 1
 )
-echo [OK] Docker CLI found
+echo [OK] Docker found
 
-REM Check Docker daemon is running
+REM ── Docker daemon ───────────────────────────────────────────────────────────
+
 docker info >nul 2>&1
 if errorlevel 1 (
-    echo [WARN] Docker Desktop is not running. Attempting to start it...
+    echo [WARN] Docker Desktop is not running. Attempting to start...
     start "" "C:\Program Files\Docker\Docker\Docker Desktop.exe"
-
-    echo Waiting for Docker Desktop to start (up to 90 seconds)...
-    set DOCKER_WAIT=0
+    echo [..] Waiting for Docker Desktop (up to 90s)...
+    set WAIT=0
     :wait_docker
     timeout /t 5 /nobreak >nul
-    set /a DOCKER_WAIT+=5
+    set /a WAIT+=5
     docker info >nul 2>&1
     if not errorlevel 1 goto docker_ready
-    if !DOCKER_WAIT! geq 90 (
-        echo [ERROR] Docker Desktop did not start in time.
-        echo Please start Docker Desktop manually and re-run this script.
-        pause
-        exit /b 1
+    if !WAIT! geq 90 (
+        echo [ERR] Docker Desktop did not start. Start it manually and retry.
+        pause & exit /b 1
     )
-    echo Waiting... (!DOCKER_WAIT!s / 90s)
+    echo     waiting... (!WAIT!s / 90s)
     goto wait_docker
     :docker_ready
-    echo [OK] Docker Desktop is now running
+    echo [OK] Docker Desktop is running
 ) else (
     echo [OK] Docker Desktop is running
 )
 
-REM Check Docker Compose
-docker-compose --version >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] Docker Compose not found
-    pause
-    exit /b 1
-)
-echo [OK] Docker Compose found
+REM ── Docker Compose (prefer v2 plugin, fall back to v1 standalone) ────────────
 
-REM Setup .env
+set COMPOSE=docker compose
+docker compose version >nul 2>&1
+if errorlevel 1 (
+    docker-compose --version >nul 2>&1
+    if errorlevel 1 (
+        echo [ERR] Docker Compose not found. Install via https://docs.docker.com/compose/install/
+        pause & exit /b 1
+    )
+    set COMPOSE=docker-compose
+    echo [WARN] Using legacy docker-compose v1
+) else (
+    echo [OK] Docker Compose v2 found
+)
+
+REM ── Environment setup ────────────────────────────────────────────────────────
+
+echo.
+echo [..] Setting up environment...
 if not exist "%BACKEND_DIR%\.env" (
-    echo [WARN] Creating backend\.env from .env.example
+    if not exist "%BACKEND_DIR%\.env.example" (
+        echo [ERR] backend\.env.example not found. Check your repository is complete.
+        pause & exit /b 1
+    )
     copy "%BACKEND_DIR%\.env.example" "%BACKEND_DIR%\.env" >nul
-    echo [OK] Created .env with defaults (edit NVD_API_KEY when ready)
+    echo [WARN] Created backend\.env from .env.example ^(update NVD_API_KEY when ready^)
 ) else (
     echo [OK] backend\.env exists
 )
 
-REM Build images
+REM ── Build & start ─────────────────────────────────────────────────────────
+
 echo.
-echo Building Docker images (2-3 min first run)...
-docker-compose build
+echo [..] Building Docker images (2-3 min on first run)...
+%COMPOSE% -f "%REPO_ROOT%\docker-compose.yml" build
 if errorlevel 1 (
-    echo [ERROR] Build failed. Check output above.
-    pause
-    exit /b 1
+    echo [ERR] Build failed. Check output above.
+    pause & exit /b 1
 )
 echo [OK] Images built
 
-REM Start services
 echo.
-echo Starting services...
-docker-compose up -d
+echo [..] Starting services...
+%COMPOSE% -f "%REPO_ROOT%\docker-compose.yml" up -d
 if errorlevel 1 (
-    echo [ERROR] Failed to start services. Run: docker-compose logs
-    pause
-    exit /b 1
+    echo [ERR] Failed to start services. Run: %COMPOSE% logs
+    pause & exit /b 1
 )
+echo [OK] Services started
 
-REM Wait for Postgres
+REM ── Wait for backend ──────────────────────────────────────────────────────
+REM Compose handles: postgres healthy -> backend starts -> alembic upgrade head -> uvicorn
+REM We wait for /health/live to confirm the app (and migrations) are ready.
+
 echo.
-echo Waiting for PostgreSQL...
-set PG_WAIT=0
-:wait_pg
-timeout /t 3 /nobreak >nul
-docker-compose exec -T postgres pg_isready -U scanner >nul 2>&1
-if not errorlevel 1 goto pg_ready
-set /a PG_WAIT+=3
-if !PG_WAIT! geq 60 (
-    echo [ERROR] PostgreSQL did not become ready. Run: docker-compose logs postgres
-    pause
-    exit /b 1
-)
-echo Waiting for PostgreSQL... (!PG_WAIT!s)
-goto wait_pg
-:pg_ready
-echo [OK] PostgreSQL is ready
-
-REM Wait for Backend
-echo Waiting for Backend API...
-set BE_WAIT=0
+echo [..] Waiting for Backend API (migrations run automatically)...
+set WAIT=0
 :wait_backend
 timeout /t 3 /nobreak >nul
-curl -s -o nul -w "%%{http_code}" http://localhost:8000/health 2>nul | findstr "200" >nul
+curl -sf http://localhost:8000/health/live -o nul 2>nul
 if not errorlevel 1 goto backend_ready
-set /a BE_WAIT+=3
-if !BE_WAIT! geq 120 (
-    echo [ERROR] Backend API did not start. Run: docker-compose logs backend
-    pause
-    exit /b 1
+set /a WAIT+=3
+if !WAIT! geq 120 (
+    echo [ERR] Backend did not start in 120s.
+    echo       Check logs: %COMPOSE% logs backend
+    pause & exit /b 1
 )
-echo Waiting for Backend... (!BE_WAIT!s)
+echo     waiting... (!WAIT!s / 120s)
 goto wait_backend
 :backend_ready
 echo [OK] Backend API is ready
 
-REM Run migrations
-echo Running database migrations...
-docker-compose exec -T backend uv run alembic upgrade head
-if errorlevel 1 (
-    echo [WARN] Migration step failed (may already be applied)
-)
-echo [OK] Migrations done
+REM ── Wait for frontend ─────────────────────────────────────────────────────
 
-REM Wait for Frontend
-echo Waiting for Frontend...
-set FE_WAIT=0
+echo.
+echo [..] Waiting for Frontend...
+set WAIT=0
 :wait_frontend
 timeout /t 3 /nobreak >nul
-curl -s -o nul -w "%%{http_code}" http://localhost:3000 2>nul | findstr "200" >nul
+curl -sf http://localhost:3000 -o nul 2>nul
 if not errorlevel 1 goto frontend_ready
-set /a FE_WAIT+=3
-if !FE_WAIT! geq 120 (
-    echo [WARN] Frontend slow to start. Try http://localhost:3000 in a moment.
+set /a WAIT+=3
+if !WAIT! geq 120 (
+    echo [WARN] Frontend slow to start — try http://localhost:3000 in a moment
     goto print_status
 )
-echo Waiting for Frontend... (!FE_WAIT!s)
+echo     waiting... (!WAIT!s / 120s)
 goto wait_frontend
 :frontend_ready
 echo [OK] Frontend is ready
 
+REM ── Status ───────────────────────────────────────────────────────────────
+
 :print_status
 echo.
-echo ================================================
+echo ════════════════════════════════════════════════════════
 echo   Vulnerability Scanner is running!
-echo ================================================
+echo ════════════════════════════════════════════════════════
 echo.
-echo   Frontend:    http://localhost:3000
-echo   Backend API: http://localhost:8000
-echo   API Docs:    http://localhost:8000/docs
-echo.
-echo   PostgreSQL:  localhost:5432 (user: scanner)
-echo   Redis:       localhost:6379
+echo   Frontend:     http://localhost:3000
+echo   Backend API:  http://localhost:8000
+echo   API Docs:     http://localhost:8000/docs
+echo   Health:       http://localhost:8000/health/ready
 echo.
 echo   Useful commands:
-echo     docker-compose logs -f              (all logs)
-echo     docker-compose logs -f backend      (backend only)
-echo     docker-compose ps                   (service status)
-echo     docker-compose down                 (stop)
-echo     docker-compose down -v              (stop + delete data)
+echo     %COMPOSE% logs -f              (all logs)
+echo     %COMPOSE% logs -f backend      (backend only)
+echo     %COMPOSE% logs -f worker       (celery worker)
+echo     %COMPOSE% ps                   (service status)
+echo     %COMPOSE% down                 (stop)
+echo     %COMPOSE% down -v              (stop + delete volumes)
 echo.
-echo   First time? Update NVD_API_KEY in backend\.env
-echo   then restart: docker-compose restart backend
+echo   Dev mode (hot reload):
+echo     %COMPOSE% -f docker-compose.yml -f docker-compose.override.yml up
 echo.
 
-REM Open browser
 start "" http://localhost:3000
-
 pause

@@ -1,18 +1,22 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
+from typing import Any
 
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
 from app.core.config import settings
 
 _pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
-_bearer = HTTPBearer()
 
 ALGORITHM = "HS256"
+
+
+class TokenType(StrEnum):
+    ACCESS = "access"
+    REFRESH = "refresh"
 
 
 def hash_password(plain: str) -> str:
@@ -23,28 +27,41 @@ def verify_password(plain: str, hashed: str) -> bool:
     return _pwd_ctx.verify(plain, hashed)
 
 
-def create_access_token(subject: str) -> str:
+def _encode(payload: dict[str, Any]) -> str:
+    return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
+
+
+def create_access_token(subject: str, role: str = "admin") -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.access_token_expire_minutes
     )
-    return jwt.encode(
-        {"sub": subject, "exp": expire}, settings.secret_key, algorithm=ALGORITHM
+    return _encode({"sub": subject, "exp": expire, "type": TokenType.ACCESS, "role": role})
+
+
+def create_refresh_token(subject: str) -> str:
+    expire = datetime.now(timezone.utc) + timedelta(
+        days=settings.refresh_token_expire_days
     )
+    return _encode({"sub": subject, "exp": expire, "type": TokenType.REFRESH})
 
 
-def decode_token(token: str) -> str:
+def _decode(token: str, expected_type: TokenType) -> str:
     payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
+    if payload.get("type") != expected_type.value:
+        raise JWTError(f"Expected token type {expected_type.value!r}")
     return str(payload["sub"])
 
 
-def verify_token(
-    credentials: HTTPAuthorizationCredentials = Depends(_bearer),
-) -> str:
-    try:
-        return decode_token(credentials.credentials)
-    except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+def decode_token(token: str) -> str:
+    return _decode(token, TokenType.ACCESS)
+
+
+def decode_token_full(token: str) -> dict[str, Any]:
+    payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
+    if payload.get("type") != TokenType.ACCESS.value:
+        raise JWTError("Expected access token")
+    return payload
+
+
+def decode_refresh_token(token: str) -> str:
+    return _decode(token, TokenType.REFRESH)

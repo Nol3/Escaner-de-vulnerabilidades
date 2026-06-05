@@ -1,0 +1,45 @@
+# Production overrides — strips dev-only settings.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Traefik labels are NOT defined here by design: Dokploy manages them at the
+# infra layer. Do not add them manually to this file.
+
+services:
+  backend:
+    restart: unless-stopped
+    environment:
+      DEBUG: "false"
+    # No port exposure on host — traffic arrives through Dokploy/Traefik.
+    ports: []
+    command: >
+      sh -c "uv run alembic upgrade head &&
+             uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+             --workers 2 --proxy-headers --forwarded-allow-ips='*'"
+    mem_limit: 512m
+    cpus: 1.0
+
+  worker:
+    restart: unless-stopped
+    command: >
+      uv run celery -A app.workers.celery_app worker
+      --loglevel=warning --concurrency=4 --max-tasks-per-child=50
+
+  beat:
+    restart: unless-stopped
+
+  frontend:
+    restart: unless-stopped
+    ports: []
+    environment:
+      NODE_ENV: production
+    mem_limit: 256m
+    cpus: 0.5
+
+  postgres:
+    restart: unless-stopped
+    # Managed by Dokploy in prod; keep locally for parity. Swap image tag
+    # or move to a managed instance by overriding this service.
+
+  redis:
+    restart: unless-stopped
