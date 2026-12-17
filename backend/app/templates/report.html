@@ -3,6 +3,39 @@
 <head>
 <meta charset="UTF-8">
 <style>
+  /* Footer lives in the page bottom margin box, so body content can never run
+     underneath it. The cover page keeps full margins but suppresses the footer. */
+  @page {{
+    size: A4;
+    margin: 48px 48px 92px 48px;
+    @bottom-left {{
+      content: "VulnScanner — Confidential";
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      font-size: 10px;
+      color: #9ca3af;
+      border-top: 1px solid #e5e7eb;
+      padding-top: 8px;
+      padding-bottom: 10px;
+      vertical-align: bottom;
+      width: 50%;
+    }}
+    @bottom-right {{
+      content: "{scan_date}";
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      font-size: 10px;
+      color: #9ca3af;
+      border-top: 1px solid #e5e7eb;
+      padding-top: 8px;
+      padding-bottom: 10px;
+      vertical-align: bottom;
+      width: 50%;
+      text-align: right;
+    }}
+  }}
+  @page :first {{
+    @bottom-left {{ content: none; border-top: none; }}
+    @bottom-right {{ content: none; border-top: none; }}
+  }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
 
   body {{
@@ -59,7 +92,7 @@
   .low      {{ background: #1e3a5f; color: #bfdbfe; }}
 
   /* ── Content pages ── */
-  .page {{ padding: 48px; page-break-inside: avoid; }}
+  .page {{ padding: 48px; }}
   .page + .page {{ page-break-before: always; }}
 
   h2 {{
@@ -95,19 +128,6 @@
   tr:nth-child(even) td {{ background: #f9fafb; }}
 
   a {{ color: #2563eb; text-decoration: none; }}
-
-  .footer {{
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    padding: 8px 48px;
-    font-size: 10px;
-    color: #9ca3af;
-    border-top: 1px solid #e5e7eb;
-    display: flex;
-    justify-content: space-between;
-  }}
 
   .summary-grid {{
     display: grid;
@@ -260,11 +280,6 @@
       {vuln_rows}
     </tbody>
   </table>
-</div>
-
-<div class="footer">
-  <span>VulnScanner — Confidential</span>
-  <span>{scan_date}</span>
 </div>
 
 </body>

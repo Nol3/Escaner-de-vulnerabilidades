@@ -112,6 +112,13 @@ def test_report_html_has_executive_summary_and_scope():
     assert "KEV CISA" in html
     assert "EPSS 90.0%" in html
     assert "CVE-2021-41773" in html
+    # Footer lives in the @page bottom margin boxes: a fixed overlay used to collide
+    # with the last lines of the Executive Summary / findings table.
+    assert "@bottom-left" in html and "@bottom-right" in html
+    assert 'content: "VulnScanner — Confidential"' in html
+    assert 'content: "2024-06-01 12:00 UTC"' in html
+    assert "@page :first" in html
+    assert "position: fixed" not in html
 
 
 def test_report_html_escapes_malicious_values():
