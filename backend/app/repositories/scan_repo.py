@@ -153,7 +153,10 @@ class ScanRepository:
     async def get_by_id(self, scan_id: int) -> Scan | None:
         result = await self._db.execute(
             select(Scan)
-            .options(selectinload(Scan.ports).selectinload(PortResult.vulnerabilities))
+            .options(
+                selectinload(Scan.asset),
+                selectinload(Scan.ports).selectinload(PortResult.vulnerabilities),
+            )
             .where(Scan.id == scan_id)
         )
         return result.scalar_one_or_none()
@@ -251,6 +254,9 @@ class ScanRepository:
                     published_date = vuln_data.get("published_date", ""),
                     epss_score     = vuln_data.get("epss_score"),
                     is_kev         = bool(vuln_data.get("is_kev", False)),
+                    matched_by     = vuln_data.get("matched_by", "keyword"),
+                    confidence     = float(vuln_data.get("confidence", 0.5)),
+                    priority       = int(vuln_data.get("priority", 0)),
                 ))
 
         await self._db.commit()

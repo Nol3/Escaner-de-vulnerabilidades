@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import { AlertTriangle, ArrowLeft, RotateCw } from "lucide-react";
 
 export default function AssetsError({
   error,
@@ -15,18 +16,18 @@ export default function AssetsError({
   }, [error]);
 
   return (
-    <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-red-400">Failed to load assets</h2>
-      <p className="text-sm text-gray-400">{error.message}</p>
-      <div className="flex gap-4">
-        <button
-          onClick={reset}
-          className="px-3 py-1.5 text-sm bg-gray-800 hover:bg-gray-700 rounded-lg transition-colors"
-        >
-          Retry
+    <div className="mx-auto max-w-lg space-y-4 py-16 text-center">
+      <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-rose-400/25 bg-rose-400/10 text-rose-300">
+        <AlertTriangle size={20} aria-hidden />
+      </span>
+      <h2 className="text-lg font-semibold text-white">Failed to load assets</h2>
+      <p className="text-sm text-slate-400">{error.message}</p>
+      <div className="flex justify-center gap-3">
+        <button type="button" onClick={reset} className="btn-primary">
+          <RotateCw size={14} aria-hidden /> Retry
         </button>
-        <Link href="/" className="text-sm text-gray-500 hover:text-gray-300 self-center">
-          ← Dashboard
+        <Link href="/" className="btn-secondary">
+          <ArrowLeft size={14} aria-hidden /> Dashboard
         </Link>
       </div>
     </div>

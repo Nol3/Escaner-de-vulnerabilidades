@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "@/lib/api";
+import { PageHeader, Panel } from "@/components/ui";
 
 type TotpPhase = "idle" | "setup" | "disable";
 
@@ -73,26 +75,44 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="max-w-lg space-y-8">
-      <h1 className="text-2xl font-bold">Settings</h1>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Account security"
+        title="Settings"
+        subtitle="Protect operator sessions with TOTP and one-time backup codes. Sessions stay in httpOnly cookies."
+      />
 
       {message && (
-        <p className={`text-sm ${message.ok ? "text-green-400" : "text-red-400"}`} role="status">
+        <p
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            message.ok
+              ? "border-emerald-400/25 bg-emerald-400/[0.06] text-emerald-200"
+              : "border-rose-400/25 bg-rose-400/[0.06] text-rose-200"
+          }`}
+          role="status"
+        >
           {message.text}
         </p>
       )}
 
-      <section className="rounded-xl border border-gray-800 bg-gray-900 p-6 space-y-4">
-        <h2 className="font-semibold text-lg">Two-Factor Authentication (TOTP)</h2>
-        <p className="text-sm text-gray-400">
-          Use an authenticator app (Google Authenticator, Aegis, etc.) to generate
-          one-time codes at login.
-        </p>
+      <Panel className="max-w-2xl p-6">
+        <div className="flex items-start gap-3">
+          <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-cyan-400/25 bg-cyan-400/10 text-cyan-300">
+            <ShieldCheck size={17} aria-hidden />
+          </span>
+          <div>
+            <h2 className="text-lg font-semibold text-white">Two-Factor Authentication (TOTP)</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Use an authenticator app (Aegis, Google Authenticator, 1Password…) to generate
+              one-time codes at login.
+            </p>
+          </div>
+        </div>
 
         {phase === "idle" && (
-          <div className="space-y-3">
-            <div>
-              <label htmlFor="totp-password" className="block text-sm text-gray-400 mb-1">
+          <div className="mt-6 space-y-4">
+            <div className="max-w-sm">
+              <label htmlFor="totp-password" className="mb-1.5 block text-sm text-slate-300">
                 Current password
               </label>
               <input
@@ -101,20 +121,24 @@ export default function SettingsPage() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-red-500"
+                className="field"
               />
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <button
                 onClick={startSetup}
                 disabled={loading || !password}
-                className="rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition-colors"
+                className="btn-primary"
               >
+                <Smartphone size={14} aria-hidden />
                 {loading ? "Checking…" : "Enable / reset 2FA"}
               </button>
               <button
-                onClick={() => { setCode(""); setPhase("disable"); }}
-                className="rounded-lg border border-gray-700 hover:border-gray-500 px-4 py-2 text-sm transition-colors"
+                onClick={() => {
+                  setCode("");
+                  setPhase("disable");
+                }}
+                className="btn-secondary"
               >
                 Disable 2FA
               </button>
@@ -123,14 +147,14 @@ export default function SettingsPage() {
         )}
 
         {phase === "setup" && (
-          <div className="space-y-4">
-            <p className="text-sm text-gray-300">
-              Scan this QR with your authenticator app, or add the secret/key
-              manually. The QR is generated locally in your browser from the
-              otpauth URI and is never sent to a third-party service.
+          <div className="mt-6 space-y-5">
+            <p className="text-sm leading-relaxed text-slate-300">
+              Scan this QR with your authenticator app, or add the secret manually. The QR is
+              generated locally in your browser from the otpauth URI and is never sent to a
+              third-party service.
             </p>
             <div className="flex flex-wrap items-start gap-4">
-              <div className="rounded-lg bg-white p-3">
+              <div className="rounded-xl bg-white p-3">
                 <QRCodeSVG
                   value={otpauthUri}
                   size={168}
@@ -139,50 +163,63 @@ export default function SettingsPage() {
                   title="2FA QR"
                 />
               </div>
-              <div className="min-w-0 flex-1 rounded-lg bg-gray-950 border border-gray-700 p-4 space-y-2">
-                <p className="text-xs text-gray-400 uppercase tracking-wider">Secret key</p>
-                <p className="font-mono text-sm tracking-widest break-all">{secret}</p>
-                <p className="text-xs text-gray-500 break-all font-mono">{otpauthUri}</p>
+              <div className="min-w-0 flex-1 space-y-2 rounded-xl border border-white/[0.08] bg-black/30 p-4">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                  Secret key
+                </p>
+                <p className="break-all font-mono text-sm tracking-widest text-slate-100">
+                  {secret}
+                </p>
+                <p className="break-all font-mono text-[10px] text-slate-500">{otpauthUri}</p>
               </div>
             </div>
 
             {backupCodes.length > 0 && (
-              <div className="rounded-lg border border-yellow-800 bg-yellow-950/40 p-4 space-y-2">
-                <p className="text-xs uppercase tracking-wider text-yellow-300">
+              <div className="space-y-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.06] p-4">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-amber-200">
                   Backup codes — save them now, shown only once
                 </p>
-                <div className="grid grid-cols-2 gap-2 font-mono text-sm text-yellow-100">
+                <div className="grid grid-cols-2 gap-2 font-mono text-sm text-amber-100">
                   {backupCodes.map((c) => (
                     <span key={c}>{c}</span>
                   ))}
                 </div>
-                <p className="text-xs text-yellow-200/70">
+                <p className="text-xs text-amber-100/70">
                   Each code works once if you lose your authenticator.
                 </p>
               </div>
             )}
 
-            <div className="flex gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                aria-label="6-digit authenticator code"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                className="w-32 rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm tracking-widest focus:outline-none focus:ring-1 focus:ring-red-500"
-              />
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <label htmlFor="totp-code-setup" className="mb-1.5 block text-xs text-slate-400">
+                  6-digit code
+                </label>
+                <input
+                  id="totp-code-setup"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="000000"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                  className="field w-36 font-mono tracking-[0.3em]"
+                />
+              </div>
               <button
                 onClick={verifyCode}
                 disabled={loading || code.length !== 6}
-                className="rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition-colors"
+                className="btn-primary"
               >
-                Verify & enable
+                Verify &amp; enable
               </button>
               <button
-                onClick={() => { setPhase("idle"); setPassword(""); setBackupCodes([]); }}
-                className="rounded-lg border border-gray-700 hover:border-gray-500 px-3 py-2 text-sm transition-colors"
+                onClick={() => {
+                  setPhase("idle");
+                  setPassword("");
+                  setBackupCodes([]);
+                }}
+                className="btn-secondary"
               >
                 Cancel
               </button>
@@ -191,39 +228,41 @@ export default function SettingsPage() {
         )}
 
         {phase === "disable" && (
-          <div className="space-y-4">
-            <p className="text-sm text-gray-300">
+          <div className="mt-6 space-y-4">
+            <p className="text-sm text-slate-300">
               Enter your current 6-digit authenticator code to disable 2FA.
             </p>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                autoFocus
-                aria-label="6-digit authenticator code"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                className="w-32 rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm tracking-widest focus:outline-none focus:ring-1 focus:ring-red-500"
-              />
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <label htmlFor="totp-code-disable" className="mb-1.5 block text-xs text-slate-400">
+                  6-digit code
+                </label>
+                <input
+                  id="totp-code-disable"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="000000"
+                  autoFocus
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                  className="field w-36 font-mono tracking-[0.3em]"
+                />
+              </div>
               <button
                 onClick={disableTotp}
                 disabled={loading || code.length !== 6}
-                className="rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition-colors"
+                className="btn-danger"
               >
-                Confirm disable
+                <KeyRound size={14} aria-hidden /> Confirm disable
               </button>
-              <button
-                onClick={() => setPhase("idle")}
-                className="rounded-lg border border-gray-700 hover:border-gray-500 px-3 py-2 text-sm transition-colors"
-              >
+              <button onClick={() => setPhase("idle")} className="btn-secondary">
                 Cancel
               </button>
             </div>
           </div>
         )}
-      </section>
+      </Panel>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-# Development override: hot-reload for backend + frontend.
+# Development override: hot-reload for backend.
 # Compose auto-merges this with docker-compose.yml when present.
 # Disable in prod by passing: docker compose -f docker-compose.yml -f docker-compose.prod.yml up
 
@@ -20,12 +20,3 @@ services:
       - scan_output:/tmp/scans
     # Celery autoreload is flaky; restart worker manually on code changes:
     #   docker compose restart worker
-
-  frontend:
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-      - /app/.next
-    command: npm run dev
-    environment:
-      NODE_ENV: development

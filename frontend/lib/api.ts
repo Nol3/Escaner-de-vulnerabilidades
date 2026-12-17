@@ -91,6 +91,7 @@ export interface Asset {
   last_scanned_at: string | null;
   latest_scan_status: "pending" | "running" | "done" | "failed" | null;
   vulnerability_count: number;
+  tags?: string[];
 }
 
 export interface Scan {
@@ -111,6 +112,12 @@ export interface Vulnerability {
   severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
   cvss_score: number;
   published_date: string;
+  epss_score?: number | null;
+  is_kev?: boolean;
+  matched_by: "cpe" | "keyword" | string;
+  confidence: number;
+  priority: number;
+  priority_reason?: string;
 }
 
 export interface PortResult {

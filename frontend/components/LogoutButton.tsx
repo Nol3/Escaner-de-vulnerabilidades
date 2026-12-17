@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { LogOut } from "lucide-react";
 import { api } from "@/lib/api";
 
 export function LogoutButton() {
@@ -25,8 +26,9 @@ export function LogoutButton() {
     <button
       onClick={logout}
       disabled={pending}
-      className="ml-auto text-sm text-gray-400 hover:text-white disabled:opacity-50 transition-colors"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-300 transition-colors hover:border-rose-400/30 hover:text-rose-200 disabled:opacity-50"
     >
+      <LogOut size={13} aria-hidden />
       {pending ? "Signing out…" : "Logout"}
     </button>
   );

@@ -109,6 +109,15 @@ class Vulnerability(Base):
     published_date: Mapped[str]      = mapped_column(String(32), default="")
     epss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_kev: Mapped[bool]             = mapped_column(Boolean, default=False, server_default="false")
+    matched_by: Mapped[str]          = mapped_column(
+        String(24), default="keyword", server_default="keyword", nullable=False
+    )
+    confidence: Mapped[float]        = mapped_column(
+        Float, default=0.5, server_default="0.5", nullable=False
+    )
+    priority: Mapped[int]            = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
 
     port_result: Mapped[PortResult] = relationship("PortResult", back_populates="vulnerabilities")
 

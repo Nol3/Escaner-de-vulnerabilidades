@@ -326,6 +326,11 @@ async def test_scans_reports_diff_and_cancel(
                             "severity": "CRITICAL",
                             "description": "coverage test cve",
                             "published_date": "2026-01-01",
+                            "epss_score": 0.82,
+                            "is_kev": True,
+                            "matched_by": "cpe",
+                            "confidence": 0.95,
+                            "priority": 96,
                         }
                     ],
                 }
@@ -350,6 +355,12 @@ async def test_scans_reports_diff_and_cancel(
     one = await client.get(f"/api/v1/scans/{scan_a}")
     assert one.status_code == 200
     assert one.json()["data"]["ports"][0]["port"] == 80
+    vuln_row = one.json()["data"]["ports"][0]["vulnerabilities"][0]
+    assert vuln_row["matched_by"] == "cpe"
+    assert vuln_row["confidence"] == 0.95
+    assert vuln_row["priority"] == 96
+    assert "KEV CISA" in vuln_row["priority_reason"]
+    assert "EPSS 82.0%" in vuln_row["priority_reason"]
     assert (await client.get("/api/v1/scans/987654")).status_code == 404
 
     stats = await client.get("/api/v1/scans/dashboard/stats")

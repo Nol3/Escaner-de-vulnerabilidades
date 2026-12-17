@@ -93,6 +93,27 @@ def test_report_html_no_ports_shows_fallback():
     assert "No open ports found" in html
 
 
+def test_report_html_has_executive_summary_and_scope():
+    vuln = _make_vuln("CVE-2021-41773", 9.8, Severity.CRITICAL, "Path traversal")
+    vuln.priority = 97
+    vuln.epss_score = 0.9
+    vuln.is_kev = True
+    vuln.matched_by = "cpe"
+    vuln.confidence = 0.95
+    port = _make_port(80, "http", "Apache/2.4.49", vulns=[vuln])
+    scan = _make_scan(ports=[port])
+    html = generate_report_html(scan)
+    assert "Executive Summary" in html
+    assert "Overall risk" in html
+    assert "CRITICAL" in html
+    assert "Scope &amp; method" in html
+    assert "Out of scope: exploitation" in html
+    assert "Top findings by priority" in html
+    assert "KEV CISA" in html
+    assert "EPSS 90.0%" in html
+    assert "CVE-2021-41773" in html
+
+
 def test_report_html_escapes_malicious_values():
     vuln = _make_vuln(
         "<script>alert(1)</script>",

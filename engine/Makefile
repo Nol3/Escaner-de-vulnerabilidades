@@ -8,6 +8,10 @@ $(TARGET): $(SRCS)
 	$(CC) $(CFLAGS) -o $@ $^
 
 clean:
-	rm -f $(TARGET)
+	rm -f $(TARGET) tests/test_banner
 
-.PHONY: clean
+test: src/banner.c tests/test_banner.c
+	$(CC) $(CFLAGS) -Isrc src/banner.c tests/test_banner.c -o tests/test_banner
+	./tests/test_banner
+
+.PHONY: clean test

@@ -23,5 +23,9 @@ jobs:
       - name: Verify binary exists
         run: test -x engine/vuln-scanner
 
+      - name: Banner parser unit test
+        working-directory: engine
+        run: make test
+
       - name: Contract tests
         run: python3 engine/tests/test_engine.py

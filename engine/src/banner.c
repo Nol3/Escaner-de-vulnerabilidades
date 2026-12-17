@@ -1,7 +1,10 @@
+#define _GNU_SOURCE
 #include "banner.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <ctype.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -41,6 +44,92 @@ void service_detect(port_result_t *result) {
         }
     }
     snprintf(result->service, sizeof(result->service), "unknown");
+}
+
+void banner_parse(const char *banner, port_result_t *result) {
+    if (!banner || !*banner) return;
+
+    /* HTTP response: prefer the Server header (e.g. "Server: nginx/1.24.0")
+       instead of the HTTP protocol version from the status line. */
+    if (strncasecmp(banner, "HTTP/", 5) == 0) {
+        const char *server = NULL;
+        for (const char *p = banner; *p; p++) {
+            if (strncasecmp(p, "server:", 7) == 0) {
+                server = p + 7;
+                break;
+            }
+        }
+        if (server) {
+            while (*server == ' ' || *server == '\t') server++;
+            char token[128];
+            size_t i = 0;
+            while (*server && *server != '\r' && *server != '\n' &&
+                   *server != ' ' && *server != '\t' &&
+                   i + 1 < sizeof(token)) {
+                token[i++] = (char)tolower((unsigned char)*server++);
+            }
+            token[i] = '\0';
+            char *slash = strchr(token, '/');
+            if (slash) {
+                char ver[64];
+                snprintf(ver, sizeof(ver), "%s", slash + 1);
+                *slash = '\0';
+                if (strcmp(token, "httpd") == 0) {
+                    snprintf(token, sizeof(token), "%s", "apache");
+                } else if (strcmp(token, "microsoft-iis") == 0) {
+                    snprintf(token, sizeof(token), "%s", "iis");
+                }
+                if (token[0] && ver[0]) {
+                    snprintf(result->service, sizeof(result->service), "%s", token);
+                    snprintf(result->version, sizeof(result->version), "%s", ver);
+                    return;
+                }
+            } else if (token[0]) {
+                snprintf(result->service, sizeof(result->service), "%s", token);
+                result->version[0] = '\0';
+                return;
+            }
+        }
+        /* No usable Server header: never treat HTTP/1.1 as a product version. */
+        if (strncmp(result->version, "1.", 2) == 0 ||
+            strncmp(result->version, "2.", 2) == 0) {
+            result->version[0] = '\0';
+        }
+        return;
+    }
+
+    /* SSH: "SSH-2.0-OpenSSH_8.9p1 Ubuntu-..." -> openssh + 8.9p1 */
+    if (strncmp(banner, "SSH-", 4) == 0) {
+        const char *product = strcasestr(banner, "OpenSSH_");
+        if (product) {
+            product += strlen("OpenSSH_");
+            snprintf(result->service, sizeof(result->service), "openssh");
+        } else {
+            const char *dash = strrchr(banner, '-');
+            product = dash ? dash + 1 : banner;
+        }
+        size_t vlen = 0;
+        while (product[vlen] &&
+               (isalnum((unsigned char)product[vlen]) || product[vlen] == '.') &&
+               vlen + 1 < sizeof(result->version)) {
+            result->version[vlen] = product[vlen];
+            vlen++;
+        }
+        result->version[vlen] = '\0';
+        return;
+    }
+
+    /* Generic "Product/version" banner, keeping the port-derived service. */
+    char *slash = strchr(banner, '/');
+    if (slash) {
+        char *space = strchr(slash, ' ');
+        size_t len = space ? (size_t)(space - slash - 1)
+                           : strlen(slash + 1);
+        if (len > 0 && len < sizeof(result->version)) {
+            memcpy(result->version, slash + 1, len);
+            result->version[len] = '\0';
+        }
+    }
 }
 
 void banner_grab(const char *target_ip, uint16_t port, port_result_t *result) {
@@ -85,22 +174,5 @@ void banner_grab(const char *target_ip, uint16_t port, port_result_t *result) {
 
     close(sock);
 
-    /* Extract version from banner: look for "Service/version" patterns */
-    if (strlen(result->banner) > 0) {
-        char *slash = strchr(result->banner, '/');
-        if (slash) {
-            char *space = strchr(slash, ' ');
-            size_t len = space ? (size_t)(space - slash - 1)
-                               : strlen(slash + 1);
-            if (len > 0 && len < sizeof(result->version))
-                strncpy(result->version, slash + 1, len);
-        }
-        /* SSH: "SSH-2.0-OpenSSH_8.9" */
-        if (strncmp(result->banner, "SSH-", 4) == 0) {
-            char *dash = strrchr(result->banner, '-');
-            if (dash)
-                snprintf(result->version, sizeof(result->version),
-                         "%s", dash + 1);
-        }
-    }
+    banner_parse(result->banner, result);
 }

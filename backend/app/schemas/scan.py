@@ -3,7 +3,16 @@ from __future__ import annotations
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 
-from pydantic import BaseModel, Field, IPvAnyAddress, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    IPvAnyAddress,
+    computed_field,
+    field_validator,
+    model_validator,
+)
+
+from app.domain.priority import describe_priority
 
 
 class AssetCreate(BaseModel):
@@ -90,6 +99,20 @@ class VulnerabilityResponse(BaseModel):
     published_date: str
     epss_score: float | None = None
     is_kev: bool = False
+    matched_by: str = "keyword"
+    confidence: float = 0.5
+    priority: int = 0
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def priority_reason(self) -> str:
+        return describe_priority(
+            self.cvss_score,
+            self.epss_score,
+            self.is_kev,
+            self.matched_by,
+            self.confidence,
+        )
 
     model_config = {"from_attributes": True}
 

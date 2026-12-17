@@ -4,13 +4,18 @@ import asyncio
 import json
 from typing import Any
 
-import structlog
-
 import httpx
+import structlog
 from redis.asyncio import Redis
 
 from app.core.config import settings
 from app.db.models.scan import Severity
+from app.domain.priority import (
+    compute_priority,
+    match_confidence,
+    normalize_evidence,
+    product_for_service,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -34,7 +39,8 @@ def _get_redis() -> Redis | None:
 
 
 def _cache_key(service: str, version: str) -> str:
-    return f"nvd:{service.lower()}:{version.lower()}"
+    # v2 avoids stale entries cached before matched_by/confidence existed.
+    return f"nvd:v2:{service.lower()}:{version.lower()}"
 
 
 def _severity_from_score(score: float) -> Severity:
@@ -74,6 +80,8 @@ async def _cache_get(key: str) -> list[dict[str, Any]] | None:
                 item["severity"] = Severity[sev]
             except KeyError:
                 item["severity"] = Severity.NONE
+        item.setdefault("matched_by", "keyword")
+        item.setdefault("confidence", match_confidence(str(item["matched_by"])))
     return result
 
 
@@ -82,11 +90,20 @@ async def _cache_set(key: str, value: list[dict[str, Any]]) -> None:
     if redis is None:
         return
     serializable = [
-        {**v, "severity": v["severity"].value if hasattr(v.get("severity"), "value") else v.get("severity")}
+        {
+            **v,
+            "severity": (
+                v["severity"].value
+                if hasattr(v.get("severity"), "value")
+                else v.get("severity")
+            ),
+        }
         for v in value
     ]
     try:
-        await redis.setex(key, settings.cve_cache_ttl_seconds, json.dumps(serializable))
+        await redis.setex(
+            key, settings.cve_cache_ttl_seconds, json.dumps(serializable)
+        )
     except Exception as exc:
         log.warning("Redis SETEX failed (%s): %s", key, exc)
 
@@ -139,7 +156,85 @@ async def _fetch_nvd_with_retry(
     return None
 
 
+def _nvd_headers() -> dict[str, str]:
+    return {"apiKey": settings.nvd_api_key} if settings.nvd_api_key else {}
+
+
+def _extract_cves(
+    data: dict[str, Any], matched_by: str, confidence: float
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for vuln in data.get("vulnerabilities", []):
+        cve = vuln.get("cve", {})
+        cve_id = cve.get("id", "")
+        if not cve_id:
+            continue
+        desc = next(
+            (d["value"] for d in cve.get("descriptions", []) if d["lang"] == "en"),
+            "",
+        )
+        metrics = cve.get("metrics", {})
+        score = 0.0
+        for key_m in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
+            if key_m in metrics and metrics[key_m]:
+                score = float(metrics[key_m][0]["cvssData"]["baseScore"])
+                break
+        results.append(
+            {
+                "cve_id": cve_id,
+                "description": desc,
+                "severity": _severity_from_score(score),
+                "cvss_score": score,
+                "published_date": cve.get("published", "")[:10],
+                "matched_by": matched_by,
+                "confidence": confidence,
+            }
+        )
+    return results
+
+
+async def _query_nvd_cpe(service: str, version: str) -> list[dict[str, Any]]:
+    product = product_for_service(service)
+    if not product or not version:
+        return []
+    params: dict[str, str | int] = {
+        "virtualMatchString": f"cpe:2.3:a:*:{product}:{version}",
+        "resultsPerPage": 20,
+    }
+    resp = await _fetch_nvd_with_retry(params, _nvd_headers())
+    if resp is None:
+        return []
+    try:
+        data = resp.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        log.warning("NVD CPE response not valid JSON for %r: %s", product, exc)
+        return []
+    return _extract_cves(data, "cpe", match_confidence("cpe"))
+
+
+async def _query_nvd_keyword(service: str, version: str) -> list[dict[str, Any]]:
+    params: dict[str, str | int] = {
+        "keywordSearch": f"{service} {version}".strip(),
+        "resultsPerPage": 5,
+    }
+    resp = await _fetch_nvd_with_retry(params, _nvd_headers())
+    if resp is None:
+        return []
+    try:
+        data = resp.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        log.warning("NVD response not valid JSON for %r: %s", service, exc)
+        return []
+    return _extract_cves(data, "keyword", match_confidence("keyword"))
+
+
 async def query_nvd(service: str, version: str) -> list[dict[str, Any]]:
+    """CPE-first CVE lookup with keyword fallback and match confidence.
+
+    Returns cached rows enriched with matched_by/confidence. Priority is
+    computed later, after EPSS/KEV enrichment.
+    """
+    service, version = normalize_evidence(service, version)
     if not service or not version:
         return []
 
@@ -148,50 +243,11 @@ async def query_nvd(service: str, version: str) -> list[dict[str, Any]]:
     if cached is not None:
         return cached
 
-    keyword = f"{service} {version}"
-    params: dict[str, str | int] = {
-        "keywordSearch": keyword,
-        "resultsPerPage": 5,
-    }
-    headers = {}
-    if settings.nvd_api_key:
-        headers["apiKey"] = settings.nvd_api_key
-
-    resp = await _fetch_nvd_with_retry(params, headers)
-    if resp is None:
-        return []
-
-    try:
-        data = resp.json()
-    except (ValueError, json.JSONDecodeError) as exc:
-        log.warning("NVD response not valid JSON for %r: %s", keyword, exc)
-        return []
-
     results: list[dict[str, Any]] = []
-
-    for vuln in data.get("vulnerabilities", []):
-        cve = vuln.get("cve", {})
-        cve_id = cve.get("id", "")
-        desc   = next(
-            (d["value"] for d in cve.get("descriptions", []) if d["lang"] == "en"),
-            "",
-        )
-        metrics = cve.get("metrics", {})
-        score   = 0.0
-        for key_m in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
-            if key_m in metrics and metrics[key_m]:
-                score = metrics[key_m][0]["cvssData"]["baseScore"]
-                break
-
-        results.append(
-            {
-                "cve_id":         cve_id,
-                "description":    desc,
-                "severity":       _severity_from_score(score),
-                "cvss_score":     score,
-                "published_date": cve.get("published", "")[:10],
-            }
-        )
+    if product_for_service(service):
+        results = await _query_nvd_cpe(service, version)
+    if not results:
+        results = await _query_nvd_keyword(service, version)
 
     await _cache_set(key, results)
     return results
@@ -266,14 +322,32 @@ async def enrich_with_epss_kev(ports: list[dict[str, Any]]) -> list[dict[str, An
     for port in ports:
         for cve in port.get("vulnerabilities", []):
             cid = cve.get("cve_id", "")
-            cve["epss_score"] = epss_scores.get(cid)
+            matched_by = str(cve.get("matched_by", "keyword"))
+            confidence = float(
+                cve.get("confidence", match_confidence(matched_by))
+            )
+            epss = epss_scores.get(cid)
+            cve["epss_score"] = epss
             cve["is_kev"] = cid in kev_ids
+            cve["matched_by"] = matched_by
+            cve["confidence"] = confidence
+            cve["priority"] = compute_priority(
+                float(cve.get("cvss_score", 0.0)),
+                epss,
+                bool(cve["is_kev"]),
+                confidence,
+            )
     return ports
 
 
 async def enrich_with_cves(ports: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for port in ports:
-        cves = await query_nvd(port.get("service", ""), port.get("version", ""))
+        service, version = normalize_evidence(
+            str(port.get("service", "")), str(port.get("version", ""))
+        )
+        port["service"] = service
+        port["version"] = version
+        cves = await query_nvd(service, version)
         port["vulnerabilities"] = cves
     ports = await enrich_with_epss_kev(ports)
     return ports

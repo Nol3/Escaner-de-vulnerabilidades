@@ -1,5 +1,6 @@
 # C build artifacts
 engine/vuln-scanner
+engine/tests/test_banner
 
 # Python
 __pycache__/
