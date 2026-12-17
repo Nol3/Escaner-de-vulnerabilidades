@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock
 from datetime import datetime, timezone
 
-import pytest
 
 from app.db.models.scan import Severity, ScanStatus
 from app.services.report_service import generate_report_html
@@ -92,3 +91,84 @@ def test_report_html_no_ports_shows_fallback():
     scan = _make_scan()
     html = generate_report_html(scan)
     assert "No open ports found" in html
+
+
+def test_report_html_escapes_malicious_values():
+    vuln = _make_vuln(
+        "<script>alert(1)</script>",
+        9.8,
+        Severity.HIGH,
+        "<img src=file:///etc/passwd>",
+    )
+    port = _make_port(80, '"><script>svc</script>', "<svg onload=alert(1)>", [vuln])
+    port.banner = "<script>banner()</script>"
+    scan = _make_scan(ports=[port])
+    scan.target_ip = "<b>10.0.0.1</b>"
+    html = generate_report_html(scan)
+
+    assert "<script>" not in html
+    assert "<img " not in html
+    assert "<svg " not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;img src=file:///etc/passwd&gt;" in html
+    assert "&lt;b&gt;10.0.0.1&lt;/b&gt;" in html
+
+
+def test_csv_neutralizes_formula_injection():
+    import csv
+    import io
+
+    from app.services.report_service import generate_csv
+
+    vuln = _make_vuln("=cmd|' /C calc'!A0", 9.8, Severity.CRITICAL, "@SUM(1+1)")
+    vuln.published_date = "2026-01-01"
+    port = _make_port(80, "+evil", "-danger", [vuln])
+    port.state = "open"
+    scan = _make_scan(ports=[port])
+    text = generate_csv(scan).decode("utf-8")
+    rows = list(csv.reader(io.StringIO(text)))
+    data_row = rows[1]
+    for cell in data_row:
+        assert not (cell and cell[0] in ("=", "+", "-", "@"))
+    assert data_row[2] == "'+evil"
+    assert data_row[3] == "'-danger"
+
+
+def test_generate_pdf_only_allows_data_resources(monkeypatch):
+    import sys
+    import types
+
+    import pytest
+
+    from app.services.report_service import generate_pdf
+
+    seen: dict[str, object] = {}
+
+    class FakeHTML:
+        def __init__(self, *, string: str, url_fetcher):
+            seen["string"] = string
+            seen["url_fetcher"] = url_fetcher
+
+        def write_pdf(self) -> bytes:
+            return b"%PDF-1.4"
+
+    def fake_fetcher(url: str, *args, **kwargs):
+        seen["fetched"] = url
+        return {"string": b"ok", "mime_type": "text/plain"}
+
+    monkeypatch.setitem(
+        sys.modules,
+        "weasyprint",
+        types.SimpleNamespace(HTML=FakeHTML, default_url_fetcher=fake_fetcher),
+    )
+    scan = _make_scan()
+    assert generate_pdf(scan) == b"%PDF-1.4"
+
+    fetcher = seen["url_fetcher"]
+    assert callable(fetcher)
+    with pytest.raises(ValueError):
+        fetcher("http://169.254.169.254/latest/meta-data/")
+    with pytest.raises(ValueError):
+        fetcher("file:///etc/passwd")
+    fetcher("data:text/plain,hello")
+    assert seen["fetched"] == "data:text/plain,hello"

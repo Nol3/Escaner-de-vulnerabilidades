@@ -4,7 +4,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, require_role, verify_token
+from app.api.deps import AnyUser, CurrentUser, require_role
 from app.db.session import get_db
 from app.repositories.scan_repo import AssetRepository
 from app.repositories.tag_repo import TagRepository
@@ -21,7 +21,7 @@ _admin_only = Depends(require_role("admin"))
 
 @router.get("/tags", response_model=APIResponse[list[TagResponse]])
 async def list_tags(
-    _: str = Depends(verify_token),
+    _: CurrentUser = AnyUser,
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[list[TagResponse]]:
     tags = await TagRepository(db).get_all()

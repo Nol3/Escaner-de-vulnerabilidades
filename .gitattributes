@@ -1,0 +1,5 @@
+# Shell scripts must be LF even on Windows checkouts (WSL / Git Bash choke on CRLF).
+run.sh text eol=lf
+*.sh text eol=lf
+# Batch files are CRLF by convention.
+*.bat text eol=crlf

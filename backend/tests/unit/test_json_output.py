@@ -5,7 +5,6 @@ These run in Python and validate the contract between the engine and backend.
 from __future__ import annotations
 
 import json
-import pytest
 
 
 VALID_ENGINE_OUTPUT = {

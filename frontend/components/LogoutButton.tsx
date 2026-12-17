@@ -1,22 +1,33 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { clearToken } from "@/lib/auth";
+import { useState } from "react";
+import { api } from "@/lib/api";
 
 export function LogoutButton() {
   const router = useRouter();
+  const [pending, setPending] = useState(false);
 
-  function logout() {
-    clearToken();
-    router.push("/login");
+  async function logout() {
+    setPending(true);
+    try {
+      await api.auth.logout();
+    } catch {
+      // Even if the API is unreachable, return the user to the login page.
+    } finally {
+      router.replace("/login");
+      router.refresh();
+      setPending(false);
+    }
   }
 
   return (
     <button
       onClick={logout}
-      className="ml-auto text-sm text-gray-400 hover:text-white transition-colors"
+      disabled={pending}
+      className="ml-auto text-sm text-gray-400 hover:text-white disabled:opacity-50 transition-colors"
     >
-      Logout
+      {pending ? "Signing out…" : "Logout"}
     </button>
   );
 }

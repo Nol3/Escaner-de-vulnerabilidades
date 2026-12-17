@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import ipaddress
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,17 +18,30 @@ class Settings(BaseSettings):
 
     # Admin credentials
     admin_username: str = "admin"
-    # Plaintext is legacy / fallback. Prefer admin_password_hash.
+    # Plaintext is legacy / local-dev fallback. Prefer admin_password_hash.
     admin_password: str = ""
     # bcrypt hash — generate: python -m app.cli.hash_password <password>
     admin_password_hash: str = ""
 
+    # Cookies. Set COOKIE_SECURE=true behind HTTPS (prod compose does).
+    cookie_secure: bool = False
+
     # CORS — JSON list in .env: ALLOWED_ORIGINS=["http://localhost:3000"]
     allowed_origins: list[str] = ["http://localhost:3000"]
+    login_rate_limit: str = "5/minute"
+
+    # Target policy. Private ranges are the scanner's main use case, but the
+    # deployment must opt in explicitly via ALLOW_PRIVATE_TARGETS.
+    allow_private_targets: bool = True
+    allow_special_targets: bool = False
+    scan_allowed_cidrs: list[str] = []
 
     # Scan execution
     scan_timeout_seconds: int = 300
     stale_scan_minutes: int = 10
+
+    # Rate limiting. memory:// works per process; prod compose sets Redis.
+    rate_limit_storage_uri: str = "memory://"
 
     # Database
     database_url: str  # postgresql+asyncpg://...
@@ -48,5 +64,25 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     alert_email_to: str = ""
 
+    @field_validator("secret_key")
+    @classmethod
+    def validate_secret_key(cls, value: str) -> str:
+        if len(value) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters")
+        if value.startswith("change-me"):
+            raise ValueError("SECRET_KEY must be replaced with a random value")
+        return value
 
-settings = Settings()  # type: ignore[call-arg]
+    @field_validator("scan_allowed_cidrs")
+    @classmethod
+    def validate_scan_allowed_cidrs(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            try:
+                normalized.append(str(ipaddress.ip_network(value, strict=False)))
+            except ValueError as exc:
+                raise ValueError(f"Invalid CIDR in SCAN_ALLOWED_CIDRS: {value!r}") from exc
+        return normalized
+
+
+settings = Settings()

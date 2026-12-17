@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import worker_process_init, worker_process_shutdown
 
 from app.core.config import settings
+from app.workers.runtime import runtime
 
 celery_app = Celery(
     "vuln_scanner",
@@ -18,6 +20,7 @@ celery_app.conf.update(
     accept_content=["json"],
     timezone="UTC",
     enable_utc=True,
+    worker_prefetch_multiplier=1,
     beat_schedule={
         "mark-stale-scans-every-5min": {
             "task": "app.workers.tasks.mark_stale_scans",
@@ -29,3 +32,13 @@ celery_app.conf.update(
         },
     },
 )
+
+
+@worker_process_init.connect
+def _init_worker_runtime(**_kwargs: object) -> None:
+    runtime.start()
+
+
+@worker_process_shutdown.connect
+def _shutdown_worker_runtime(**_kwargs: object) -> None:
+    runtime.stop()

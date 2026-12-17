@@ -4,8 +4,9 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, require_role, verify_token
+from app.api.deps import AnyUser, CurrentUser, OperatorOrAdmin
 from app.db.session import get_db
+from app.domain.target_policy import TargetNotAllowed, validate_target
 from app.repositories.scan_repo import AssetRepository
 from app.repositories.schedule_repo import ScheduleRepository
 from app.schemas.response import APIResponse, ok
@@ -15,13 +16,11 @@ logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
 
-_op_or_admin = Depends(require_role("admin", "operator"))
-
 
 @router.get("", response_model=APIResponse[list[ScheduleResponse]])
 async def list_schedules(
     active_only: bool = False,
-    _: str = Depends(verify_token),
+    _: CurrentUser = AnyUser,
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[list[ScheduleResponse]]:
     schedules = await ScheduleRepository(db).get_all(active_only=active_only)
@@ -33,14 +32,19 @@ async def list_schedules(
 )
 async def create_schedule(
     body: ScheduleCreate,
-    current: CurrentUser = _op_or_admin,
+    current: CurrentUser = OperatorOrAdmin,
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[ScheduleResponse]:
-    if not await AssetRepository(db).get_by_id(body.asset_id):
+    asset = await AssetRepository(db).get_by_id(body.asset_id)
+    if not asset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    try:
+        target = validate_target(asset.subnet, body.target_ip)
+    except TargetNotAllowed as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     schedule = await ScheduleRepository(db).create(
         asset_id=body.asset_id,
-        target_ip=body.target_ip,
+        target_ip=str(target),
         interval_hours=body.interval_hours,
         port_start=body.port_start,
         port_end=body.port_end,
@@ -60,7 +64,7 @@ async def create_schedule(
 @router.get("/{schedule_id}", response_model=APIResponse[ScheduleResponse])
 async def get_schedule(
     schedule_id: int,
-    _: str = Depends(verify_token),
+    _: CurrentUser = AnyUser,
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[ScheduleResponse]:
     schedule = await ScheduleRepository(db).get_by_id(schedule_id)
@@ -72,7 +76,7 @@ async def get_schedule(
 @router.put("/{schedule_id}/toggle", response_model=APIResponse[ScheduleResponse])
 async def toggle_schedule(
     schedule_id: int,
-    current: CurrentUser = _op_or_admin,
+    current: CurrentUser = OperatorOrAdmin,
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[ScheduleResponse]:
     schedule = await ScheduleRepository(db).toggle_active(schedule_id)
@@ -85,7 +89,7 @@ async def toggle_schedule(
 @router.delete("/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_schedule(
     schedule_id: int,
-    current: CurrentUser = _op_or_admin,
+    current: CurrentUser = OperatorOrAdmin,
     db: AsyncSession = Depends(get_db),
 ) -> None:
     deleted = await ScheduleRepository(db).delete(schedule_id)

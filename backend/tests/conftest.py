@@ -4,9 +4,10 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import bcrypt
 import pytest
 import pytest_asyncio
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 if TYPE_CHECKING:
     from testcontainers.postgres import PostgresContainer
@@ -52,12 +54,14 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     os.environ["DATABASE_URL"] = database_url_str
     os.environ.setdefault("SECRET_KEY", "test-secret-key-at-least-32-chars-long-xxx")
 
-    from passlib.context import CryptContext
-    _pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
-    os.environ["ADMIN_PASSWORD_HASH"] = _pwd_ctx.hash(_TEST_ADMIN_PASSWORD)
+    os.environ["ADMIN_PASSWORD_HASH"] = bcrypt.hashpw(
+        _TEST_ADMIN_PASSWORD.encode("utf-8"), bcrypt.gensalt(rounds=4)
+    ).decode("utf-8")
     os.environ["ADMIN_PASSWORD"] = ""
 
-    engine = create_async_engine(database_url, echo=False)
+    # NullPool: pytest-asyncio gives each test its own event loop, so pooled
+    # asyncpg connections cannot be shared across tests.
+    engine = create_async_engine(database_url, echo=False, poolclass=NullPool)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     from alembic import command
@@ -80,6 +84,14 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         pg.stop()
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def reset_rate_limiter() -> Any:
+    from app.core.limiter import limiter
+
+    limiter.reset()
+    yield
+
+
 @pytest_asyncio.fixture
 async def db_session(request: pytest.FixtureRequest) -> AsyncSession:
     factory = request.session.stash[_SESSION_FACTORY_KEY]
@@ -90,22 +102,22 @@ async def db_session(request: pytest.FixtureRequest) -> AsyncSession:
 
 @pytest_asyncio.fixture
 async def client(db_session: AsyncSession) -> AsyncClient:
-    """Authenticated client — verify_token overridden to bypass auth.
+    """Authenticated client — auth dependency overridden to an active admin.
 
     Use for testing endpoint logic, not auth itself.
     """
-    from app.api.deps import verify_token
+    from app.api.deps import CurrentUser, get_current_user
     from app.db.session import get_db
     from app.main import app
 
     async def override_get_db() -> Any:
         yield db_session
 
-    def override_verify_token() -> str:
-        return "test-admin"
+    async def override_current_user() -> CurrentUser:
+        return CurrentUser(username="test-admin", role="admin")
 
     app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[verify_token] = override_verify_token
+    app.dependency_overrides[get_current_user] = override_current_user
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as ac:
@@ -136,9 +148,10 @@ async def anon_client(db_session: AsyncSession) -> AsyncClient:
 @pytest.fixture
 def auth_headers() -> dict[str, str]:
     """Valid Bearer header for protected endpoints."""
+    from app.core.config import settings
     from app.core.security import create_access_token
 
-    token = create_access_token("test-admin")
+    token = create_access_token(settings.admin_username, role="admin")
     return {"Authorization": f"Bearer {token}"}
 
 

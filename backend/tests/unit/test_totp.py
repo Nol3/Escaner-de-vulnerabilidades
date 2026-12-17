@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import pyotp
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
-from app.core.security import create_access_token
 
 
 class TestTotpLogin:

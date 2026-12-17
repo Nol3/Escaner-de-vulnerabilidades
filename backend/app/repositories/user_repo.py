@@ -11,8 +11,16 @@ class UserRepository:
         self._db = db
 
     async def find_by_username(self, username: str) -> User | None:
+        """Return an active user only."""
         result = await self._db.execute(
             select(User).where(User.username == username, User.is_active == True)  # noqa: E712
+        )
+        return result.scalar_one_or_none()
+
+    async def find_by_username_any(self, username: str) -> User | None:
+        """Return a user regardless of is_active (auth must distinguish disabled)."""
+        result = await self._db.execute(
+            select(User).where(User.username == username)
         )
         return result.scalar_one_or_none()
 
@@ -53,6 +61,15 @@ class UserRepository:
         if user is None:
             return False
         user.is_active = False
+        user.token_version += 1
+        await self._db.commit()
+        return True
+
+    async def bump_token_version(self, username: str) -> bool:
+        user = await self.find_by_username_any(username)
+        if user is None:
+            return False
+        user.token_version += 1
         await self._db.commit()
         return True
 

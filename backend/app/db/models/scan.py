@@ -1,22 +1,34 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from enum import Enum as PyEnum
+from enum import StrEnum
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, Enum, Float
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 
 
-class ScanStatus(PyEnum):
-    PENDING  = "pending"
-    RUNNING  = "running"
-    DONE     = "done"
-    FAILED   = "failed"
+class ScanStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
 
 
-class Severity(PyEnum):
+class Severity(StrEnum):
     CRITICAL = "CRITICAL"
     HIGH     = "HIGH"
     MEDIUM   = "MEDIUM"
@@ -26,9 +38,17 @@ class Severity(PyEnum):
 
 class Asset(Base):
     __tablename__ = "assets"
+    __table_args__ = (
+        Index(
+            "uq_assets_subnet_active",
+            "subnet",
+            unique=True,
+            postgresql_where=text("is_deleted = false"),
+        ),
+    )
 
     id: Mapped[int]            = mapped_column(Integer, primary_key=True)
-    subnet: Mapped[str]        = mapped_column(String(50), unique=True, nullable=False)
+    subnet: Mapped[str]        = mapped_column(String(50), nullable=False)
     label: Mapped[str]         = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
@@ -50,6 +70,11 @@ class Scan(Base):
     duration_ms: Mapped[int]     = mapped_column(Integer, default=0)
     raw_json: Mapped[str]        = mapped_column(Text, default="")
     celery_task_id: Mapped[str]  = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
 
     asset: Mapped[Asset]         = relationship("Asset", back_populates="scans")
     ports: Mapped[list[PortResult]] = relationship("PortResult", back_populates="scan")
@@ -99,10 +124,10 @@ class Tag(Base):
     )
 
 
-class UserRole(PyEnum):
-    ADMIN    = "admin"
+class UserRole(StrEnum):
+    ADMIN = "admin"
     OPERATOR = "operator"
-    VIEWER   = "viewer"
+    VIEWER = "viewer"
 
 
 class User(Base):
@@ -111,10 +136,21 @@ class User(Base):
     id: Mapped[int]              = mapped_column(Integer, primary_key=True)
     username: Mapped[str]        = mapped_column(String(64), unique=True, nullable=False)
     password_hash: Mapped[str]   = mapped_column(String(256), nullable=False)
-    role: Mapped[UserRole]       = mapped_column(Enum(UserRole), default=UserRole.OPERATOR, nullable=False)
+    role: Mapped[UserRole]       = mapped_column(
+        Enum(
+            UserRole,
+            name="userrole",
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+        ),
+        default=UserRole.OPERATOR,
+        nullable=False,
+    )
     is_active: Mapped[bool]      = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     totp_secret: Mapped[str | None]  = mapped_column(String(64), nullable=True)
     totp_enabled: Mapped[bool]       = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    token_version: Mapped[int]       = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -171,7 +207,7 @@ class TotpBackupCode(Base):
 
     id: Mapped[int]              = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int]         = mapped_column(ForeignKey("users.id"), nullable=False)
-    code: Mapped[str]            = mapped_column(String(16), nullable=False)
+    code: Mapped[str]            = mapped_column(String(64), nullable=False)
     used: Mapped[bool]           = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)

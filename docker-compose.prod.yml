@@ -10,12 +10,14 @@ services:
     restart: unless-stopped
     environment:
       DEBUG: "false"
+      COOKIE_SECURE: "true"
+      RATE_LIMIT_STORAGE_URI: "redis://redis:6379/3"
     # No port exposure on host — traffic arrives through Dokploy/Traefik.
     ports: []
     command: >
       sh -c "uv run alembic upgrade head &&
              uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
-             --workers 2 --proxy-headers --forwarded-allow-ips='*'"
+             --workers 2 --proxy-headers"
     mem_limit: 512m
     cpus: 1.0
 

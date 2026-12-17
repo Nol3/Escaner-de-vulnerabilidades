@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import hmac
-import structlog
-import pyotp
 
+import pyotp
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from jose import JWTError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +14,9 @@ from app.core.limiter import limiter
 from app.core.security import (
     create_access_token,
     create_refresh_token,
-    decode_refresh_token,
+    decode_refresh_token_full,
+    decode_token_full,
+    hash_password,
     verify_password,
 )
 from app.db.session import get_db
@@ -27,6 +29,7 @@ from app.schemas.auth import (
     TokenResponse,
     TotpBackupRequest,
     TotpDisableRequest,
+    TotpSetupRequest,
     TotpSetupResponse,
     TotpVerifyRequest,
 )
@@ -36,9 +39,21 @@ logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+# Equalises login timing when the username does not exist.
+_DUMMY_HASH = hash_password("not-a-real-password")
 
-def _set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
-    secure = not settings.debug
+
+def _is_secure(request: Request) -> bool:
+    return settings.cookie_secure or request.url.scheme == "https"
+
+
+def _set_auth_cookies(
+    response: Response,
+    access_token: str,
+    refresh_token: str,
+    *,
+    secure: bool,
+) -> None:
     response.set_cookie(
         key="access_token",
         value=access_token,
@@ -46,6 +61,7 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
         secure=secure,
         samesite="strict",
         max_age=settings.access_token_expire_minutes * 60,
+        path="/",
     )
     response.set_cookie(
         key="refresh_token",
@@ -58,20 +74,28 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
     )
 
 
+def _clear_auth_cookies(response: Response) -> None:
+    response.delete_cookie("access_token", path="/")
+    response.delete_cookie("refresh_token", path="/api/v1/auth/refresh")
+
+
 def _check_settings_password(plain: str) -> bool:
     if settings.admin_password_hash:
-        try:
-            return verify_password(plain, settings.admin_password_hash)
-        except ValueError:
-            logger.exception("Malformed admin_password_hash — rejecting login")
-            return False
+        return verify_password(plain, settings.admin_password_hash)
     if settings.admin_password and settings.debug:
         return hmac.compare_digest(plain, settings.admin_password)
     return False
 
 
+def _settings_admin_configured() -> bool:
+    return bool(
+        settings.admin_password_hash
+        or (settings.debug and settings.admin_password)
+    )
+
+
 @router.post("/login", response_model=APIResponse[TokenResponse])
-@limiter.limit("5/minute")
+@limiter.limit(settings.login_rate_limit)
 async def login(
     request: Request,
     response: Response,
@@ -79,11 +103,22 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[TokenResponse]:
     repo = UserRepository(db)
-    user = await repo.find_by_username(body.username)
+    user = await repo.find_by_username_any(body.username)
 
-    if user is not None and verify_password(body.password, user.password_hash):
+    if user is not None:
+        if not user.is_active or not verify_password(body.password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid credentials",
+            )
         role = user.role.value
+        token_version = user.token_version
         if user.totp_enabled:
+            if not user.totp_secret:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="TOTP is misconfigured",
+                )
             if body.totp_code:
                 if not pyotp.TOTP(user.totp_secret).verify(body.totp_code):
                     raise HTTPException(
@@ -110,15 +145,22 @@ async def login(
         and _check_settings_password(body.password)
     ):
         role = "admin"
+        token_version = 0
     else:
+        # Run bcrypt even for unknown users to avoid a timing oracle.
+        verify_password(body.password, _DUMMY_HASH)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
 
-    access_token = create_access_token(body.username, role=role)
-    refresh_token = create_refresh_token(body.username)
-    _set_auth_cookies(response, access_token, refresh_token)
+    access_token = create_access_token(
+        body.username, role=role, token_version=token_version
+    )
+    refresh_token = create_refresh_token(
+        body.username, token_version=token_version
+    )
+    _set_auth_cookies(response, access_token, refresh_token, secure=_is_secure(request))
 
     logger.info("login_success", username=body.username, role=role)
     return ok(
@@ -130,9 +172,39 @@ async def login(
 
 
 @router.post("/logout", response_model=APIResponse[None])
-async def logout(response: Response) -> APIResponse[None]:
-    response.delete_cookie("access_token")
-    response.delete_cookie("refresh_token", path="/api/v1/auth/refresh")
+async def logout(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> APIResponse[None]:
+    """Revoke all tokens for the caller (token_version bump) and clear cookies."""
+    subjects: set[str] = set()
+    candidates = [
+        request.cookies.get("access_token", ""),
+        request.cookies.get("refresh_token", ""),
+    ]
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        candidates.append(auth_header.removeprefix("Bearer ").strip())
+
+    for token in candidates:
+        if not token:
+            continue
+        try:
+            payload = decode_token_full(token)
+        except JWTError:
+            try:
+                payload = decode_refresh_token_full(token)
+            except JWTError:
+                continue
+        subjects.add(str(payload.get("sub", "")))
+
+    repo = UserRepository(db)
+    for subject in subjects:
+        if subject:
+            await repo.bump_token_version(subject)
+
+    _clear_auth_cookies(response)
     return ok(None)
 
 
@@ -140,16 +212,20 @@ async def logout(response: Response) -> APIResponse[None]:
 @limiter.limit("5/minute")
 async def totp_setup(
     request: Request,
+    body: TotpSetupRequest,
     username: str = Depends(verify_token),
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[TotpSetupResponse]:
-    secret = pyotp.random_base32()
-    repo = UserRepository(db)
-    user = await repo.find_by_username(username)
+    user = await UserRepository(db).find_by_username_any(username)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    await repo.set_totp_secret(username, secret)
+    if not user.is_active:
+        raise HTTPException(status_code=401, detail="User is not active")
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid password")
 
+    secret = pyotp.random_base32()
+    await UserRepository(db).set_totp_secret(username, secret)
     backup_codes = await TotpBackupCodeRepository(db).generate(user.id)
 
     uri = pyotp.totp.TOTP(secret).provisioning_uri(name=username, issuer_name="VulnScanner")
@@ -186,7 +262,7 @@ async def totp_disable(
 ) -> APIResponse[None]:
     repo = UserRepository(db)
     user = await repo.find_by_username(username)
-    if user is None or not user.totp_enabled:
+    if user is None or not user.totp_enabled or not user.totp_secret:
         raise HTTPException(status_code=400, detail="TOTP is not enabled")
     if not pyotp.TOTP(user.totp_secret).verify(body.code):
         raise HTTPException(status_code=400, detail="Invalid TOTP code")
@@ -218,7 +294,6 @@ async def refresh_access_token(
     body: RefreshRequest,
     db: AsyncSession = Depends(get_db),
 ) -> APIResponse[AccessTokenResponse]:
-    # Accept token from body or httpOnly cookie
     token = body.refresh_token or request.cookies.get("refresh_token", "")
     if not token:
         raise HTTPException(
@@ -226,24 +301,44 @@ async def refresh_access_token(
             detail="No refresh token provided",
         )
     try:
-        subject = decode_refresh_token(token)
+        payload = decode_refresh_token_full(token)
     except JWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired refresh token",
         )
-    user = await UserRepository(db).find_by_username(subject)
-    role = user.role.value if user else "admin"
-    access_token = create_access_token(subject, role=role)
 
-    secure = not settings.debug
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        secure=secure,
-        samesite="strict",
-        max_age=settings.access_token_expire_minutes * 60,
+    subject = str(payload.get("sub", ""))
+    token_version = int(payload.get("ver", 0))
+    user = await UserRepository(db).find_by_username_any(subject)
+
+    if user is not None:
+        if not user.is_active or user.token_version != token_version:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired refresh token",
+            )
+        role = user.role.value
+        new_version = user.token_version
+    elif (
+        subject == settings.admin_username
+        and _settings_admin_configured()
+        and token_version == 0
+    ):
+        # Legacy settings-only admin (no DB row).
+        role = "admin"
+        new_version = 0
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        )
+
+    access_token = create_access_token(
+        subject, role=role, token_version=new_version
     )
-
+    rotated_refresh = create_refresh_token(subject, token_version=new_version)
+    _set_auth_cookies(
+        response, access_token, rotated_refresh, secure=_is_secure(request)
+    )
     return ok(AccessTokenResponse(access_token=access_token))

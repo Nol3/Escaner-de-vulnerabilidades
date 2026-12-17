@@ -4,7 +4,7 @@ import asyncio
 import pytest
 from unittest.mock import AsyncMock, patch
 
-from app.services.discover_service import discover_hosts, MAX_NETWORK_HOSTS
+from app.services.discover_service import discover_hosts
 
 
 class TestDiscoverHosts:

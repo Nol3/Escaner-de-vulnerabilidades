@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class TagCreate(BaseModel):
-    name: str
-    color: str = "#6366f1"
+    name: str = Field(min_length=1, max_length=64)
+    color: str = Field(default="#6366f1", max_length=7)
 
     @field_validator("name")
     @classmethod

@@ -12,6 +12,14 @@ backend/.env
 node_modules/
 frontend/.next/
 frontend/out/
+frontend/test-results/
+frontend/playwright-report/
+*.tsbuildinfo
+
+# Coverage / test artifacts
+.coverage
+backend/.coverage
+backend/cov.json
 
 # Docker
 *.log

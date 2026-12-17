@@ -1,14 +1,24 @@
 from __future__ import annotations
 
 from datetime import datetime
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 
-from pydantic import BaseModel, IPvAnyAddress, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, IPvAnyAddress, field_validator, model_validator
 
 
 class AssetCreate(BaseModel):
-    subnet: str
-    label: str | None = None
+    subnet: str = Field(min_length=1, max_length=50)
+    label: str | None = Field(default=None, max_length=128)
+
+    @field_validator("subnet")
+    @classmethod
+    def validate_subnet(cls, v: str) -> str:
+        v = v.strip()
+        try:
+            ip_network(v, strict=False)
+        except ValueError as exc:
+            raise ValueError("subnet must be a valid IP or CIDR") from exc
+        return v
 
 
 class AssetResponse(BaseModel):
@@ -31,14 +41,9 @@ class ScanCreate(BaseModel):
     banner_grab: bool = True
     udp: bool = False
 
-    @field_validator("target_ip")
-    @classmethod
-    def forbid_internal_targets(cls, v: IPvAnyAddress) -> IPvAnyAddress:
-        from ipaddress import IPv4Network
-
-        addr = ip_address(str(v))
-
-        # Reject reserved/special ranges
+    @staticmethod
+    def validate_target_shape(addr: IPv4Address | IPv6Address) -> None:
+        """Block special ranges; private ranges are governed by TargetPolicy."""
         if (
             addr.is_loopback
             or addr.is_link_local
@@ -48,22 +53,18 @@ class ScanCreate(BaseModel):
         ):
             raise ValueError("Target IP not allowed (loopback/link-local/multicast/reserved)")
 
-        # Reject private ranges (RFC 1918)
-        private_ranges = [
-            IPv4Network("10.0.0.0/8"),
-            IPv4Network("172.16.0.0/12"),
-            IPv4Network("192.168.0.0/16"),
-        ]
-        for net in private_ranges:
-            if addr in net:
-                raise ValueError("Target IP not allowed (private network)")
-
+    @field_validator("target_ip")
+    @classmethod
+    def forbid_internal_targets(cls, v: IPvAnyAddress) -> IPvAnyAddress:
+        cls.validate_target_shape(ip_address(str(v)))
         return v
 
     @model_validator(mode="after")
-    def validate_port_range(self) -> "ScanCreate":
+    def validate_scan_options(self) -> "ScanCreate":
         if self.port_start > self.port_end:
             raise ValueError("port_start must be <= port_end")
+        if self.udp:
+            raise ValueError("UDP scanning is not supported")
         return self
 
 

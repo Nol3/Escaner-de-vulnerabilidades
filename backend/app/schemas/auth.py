@@ -17,12 +17,16 @@ class TokenResponse(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class AccessTokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class TotpSetupRequest(BaseModel):
+    password: str
 
 
 class TotpSetupResponse(BaseModel):

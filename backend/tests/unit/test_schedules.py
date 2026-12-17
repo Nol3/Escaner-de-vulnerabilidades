@@ -27,6 +27,23 @@ class TestScheduleCreate:
         with pytest.raises(ValidationError):
             ScheduleCreate(asset_id=1, target_ip="  ", interval_hours=24)
 
+    def test_invalid_target_ip_raises(self):
+        with pytest.raises(ValidationError):
+            ScheduleCreate(asset_id=1, target_ip="not-an-ip", interval_hours=24)
+        with pytest.raises(ValidationError):
+            ScheduleCreate(asset_id=1, target_ip="127.0.0.1", interval_hours=24)
+
+    def test_udp_schedule_rejected(self):
+        with pytest.raises(ValidationError):
+            ScheduleCreate(asset_id=1, target_ip="1.2.3.4", interval_hours=24, udp=True)
+
+    def test_port_order_validated(self):
+        with pytest.raises(ValidationError):
+            ScheduleCreate(
+                asset_id=1, target_ip="1.2.3.4", interval_hours=24,
+                port_start=443, port_end=80,
+            )
+
     def test_target_ip_stripped(self):
         s = ScheduleCreate(asset_id=1, target_ip="  1.2.3.4  ", interval_hours=24)
         assert s.target_ip == "1.2.3.4"

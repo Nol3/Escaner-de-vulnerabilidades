@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
-from unittest.mock import MagicMock
 
-from app.api.deps import CurrentUser, get_current_user, require_role
+from app.api.deps import CurrentUser, require_role
 from app.core.security import create_access_token, decode_token_full
 
 
@@ -14,52 +13,16 @@ class TestCreateAccessTokenWithRole:
         payload = decode_token_full(token)
         assert payload["sub"] == "alice"
         assert payload["role"] == "operator"
+        assert payload["ver"] == 0
 
-    def test_default_role_is_admin(self):
+    def test_default_role_is_viewer_not_admin(self):
         token = create_access_token("alice")
         payload = decode_token_full(token)
-        assert payload["role"] == "admin"
+        assert payload["role"] == "viewer"
 
-    def test_viewer_role(self):
-        token = create_access_token("bob", role="viewer")
-        assert decode_token_full(token)["role"] == "viewer"
-
-
-class TestGetCurrentUser:
-    def _make_credentials(self, username: str, role: str) -> MagicMock:
-        token = create_access_token(username, role=role)
-        creds = MagicMock()
-        creds.credentials = token
-        return creds
-
-    def test_returns_current_user(self):
-        creds = self._make_credentials("alice", "operator")
-        user = get_current_user(credentials=creds)
-        assert user.username == "alice"
-        assert user.role == "operator"
-
-    def test_invalid_token_raises_401(self):
-        creds = MagicMock()
-        creds.credentials = "not.a.valid.token"
-        with pytest.raises(HTTPException) as exc_info:
-            get_current_user(credentials=creds)
-        assert exc_info.value.status_code == 401
-
-    def test_missing_role_defaults_to_admin(self):
-        from jose import jwt
-        from app.core.config import settings
-        from app.core.security import ALGORITHM, TokenType
-        from datetime import datetime, timedelta, timezone
-        payload = {
-            "sub": "legacy_user",
-            "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
-            "type": TokenType.ACCESS.value,
-        }
-        token = jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
-        creds = MagicMock()
-        creds.credentials = token
-        user = get_current_user(credentials=creds)
-        assert user.role == "admin"
+    def test_token_version_in_payload(self):
+        token = create_access_token("bob", role="operator", token_version=7)
+        assert decode_token_full(token)["ver"] == 7
 
 
 class TestRequireRole:

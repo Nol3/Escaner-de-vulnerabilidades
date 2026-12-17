@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <netinet/ip.h>
 #include <sys/select.h>
+#include <time.h>
 #include <errno.h>
 
 uint16_t checksum(void *data, int len) {
@@ -50,18 +51,23 @@ static uint16_t tcp_checksum(ip_header_t *ip, tcp_header_t *tcp) {
     return checksum(buf, sizeof(buf));
 }
 
+int tcp_raw_socket_available(void) {
+    int s = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
+    if (s < 0) return 0;
+    close(s);
+    return 1;
+}
+
 port_state_t tcp_syn_scan(const char *target_ip, uint16_t port, int timeout_sec) {
     int raw_sock = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
     if (raw_sock < 0) {
-        perror("socket (needs root/CAP_NET_RAW)");
-        return PORT_FILTERED;
+        return PORT_ERROR;
     }
 
     int one = 1;
     if (setsockopt(raw_sock, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)) < 0) {
-        perror("setsockopt IP_HDRINCL");
         close(raw_sock);
-        return PORT_FILTERED;
+        return PORT_ERROR;
     }
 
     /* Build packet */
@@ -103,7 +109,7 @@ port_state_t tcp_syn_scan(const char *target_ip, uint16_t port, int timeout_sec)
     /* TCP SYN header */
     tcp->src_port = htons(src_port);
     tcp->dst_port = htons(port);
-    tcp->seq      = htons((uint32_t)rand());
+    tcp->seq      = htonl((uint32_t)rand());
     tcp->ack_seq  = 0;
     tcp->doff     = (sizeof(tcp_header_t) / 4) << 4;
     tcp->flags    = TCP_FLAG_SYN;
@@ -114,41 +120,81 @@ port_state_t tcp_syn_scan(const char *target_ip, uint16_t port, int timeout_sec)
     sendto(raw_sock, packet, sizeof(packet), 0,
            (struct sockaddr *)&dest, sizeof(dest));
 
-    /* Wait for response */
-    fd_set         fds;
-    struct timeval tv = { .tv_sec = timeout_sec, .tv_usec = 0 };
-    FD_ZERO(&fds);
-    FD_SET(raw_sock, &fds);
-
+    /* Wait for the matching response until the deadline.
+     *
+     * Raw TCP sockets in the same network namespace receive every TCP packet
+     * on the host. With several scans running concurrently, the first packet
+     * may belong to another scan; keep reading until the matching SYN-ACK/RST
+     * arrives or the timeout expires instead of returning FILTERED early. */
     port_state_t state = PORT_FILTERED;
+    struct timespec now, deadline;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    deadline.tv_sec = now.tv_sec + timeout_sec;
+    deadline.tv_nsec = now.tv_nsec;
 
-    if (select(raw_sock + 1, &fds, NULL, NULL, &tv) > 0) {
-        char     recv_buf[65535];
-        ssize_t  bytes = recv(raw_sock, recv_buf, sizeof(recv_buf), 0);
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long long remain_us =
+            (long long)(deadline.tv_sec - now.tv_sec) * 1000000LL +
+            (deadline.tv_nsec - now.tv_nsec) / 1000LL;
+        if (remain_us <= 0)
+            break;
 
-        if (bytes > 0) {
-            ip_header_t  *recv_ip  = (ip_header_t *)recv_buf;
-            int           ip_len   = (recv_ip->ihl_ver & 0x0f) * 4;
-            tcp_header_t *recv_tcp = (tcp_header_t *)(recv_buf + ip_len);
+        fd_set fds;
+        struct timeval tv = {
+            .tv_sec = (time_t)(remain_us / 1000000LL),
+            .tv_usec = (suseconds_t)(remain_us % 1000000LL),
+        };
+        FD_ZERO(&fds);
+        FD_SET(raw_sock, &fds);
 
-            if (ntohs(recv_tcp->dst_port) == src_port &&
-                ntohs(recv_tcp->src_port) == port) {
+        int ready = select(raw_sock + 1, &fds, NULL, NULL, &tv);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (ready == 0)
+            break;
 
-                if (recv_tcp->flags & TCP_FLAG_SYN && recv_tcp->flags & TCP_FLAG_ACK) {
-                    state = PORT_OPEN;
+        char recv_buf[65535];
+        ssize_t bytes = recv(raw_sock, recv_buf, sizeof(recv_buf), 0);
+        if (bytes <= 0)
+            continue;
 
-                    /* Send RST to clean up */
-                    tcp->flags   = TCP_FLAG_RST;
-                    tcp->seq     = recv_tcp->ack_seq;
-                    tcp->check   = 0;
-                    tcp->check   = tcp_checksum(ip, tcp);
-                    sendto(raw_sock, packet, sizeof(packet), 0,
-                           (struct sockaddr *)&dest, sizeof(dest));
+        if (bytes < (ssize_t)(sizeof(ip_header_t) + sizeof(tcp_header_t)))
+            continue;
 
-                } else if (recv_tcp->flags & TCP_FLAG_RST) {
-                    state = PORT_CLOSED;
-                }
-            }
+        ip_header_t *recv_ip = (ip_header_t *)recv_buf;
+        if (recv_ip->protocol != IPPROTO_TCP)
+            continue;
+        int ip_len = (recv_ip->ihl_ver & 0x0f) * 4;
+        if (ip_len < 20 || bytes < ip_len + (ssize_t)sizeof(tcp_header_t))
+            continue;
+        if (recv_ip->saddr != dest.sin_addr.s_addr ||
+            recv_ip->daddr != ip->saddr)
+            continue;
+
+        tcp_header_t *recv_tcp = (tcp_header_t *)(recv_buf + ip_len);
+        if (ntohs(recv_tcp->dst_port) != src_port ||
+            ntohs(recv_tcp->src_port) != port)
+            continue;
+
+        if ((recv_tcp->flags & TCP_FLAG_SYN) && (recv_tcp->flags & TCP_FLAG_ACK)) {
+            state = PORT_OPEN;
+
+            /* Send RST to clean up */
+            tcp->flags   = TCP_FLAG_RST;
+            tcp->seq     = recv_tcp->ack_seq;
+            tcp->check   = 0;
+            tcp->check   = tcp_checksum(ip, tcp);
+            sendto(raw_sock, packet, sizeof(packet), 0,
+                   (struct sockaddr *)&dest, sizeof(dest));
+            break;
+        }
+        if (recv_tcp->flags & TCP_FLAG_RST) {
+            state = PORT_CLOSED;
+            break;
         }
     }
 

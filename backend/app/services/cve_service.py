@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
+
 import structlog
 
 import httpx
@@ -47,7 +49,7 @@ def _severity_from_score(score: float) -> Severity:
     return Severity.NONE
 
 
-async def _cache_get(key: str) -> list[dict] | None:
+async def _cache_get(key: str) -> list[dict[str, Any]] | None:
     redis = _get_redis()
     if redis is None:
         return None
@@ -62,17 +64,20 @@ async def _cache_get(key: str) -> list[dict] | None:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return None
-    for item in data:
+    if not isinstance(data, list):
+        return None
+    result: list[dict[str, Any]] = [item for item in data if isinstance(item, dict)]
+    for item in result:
         sev = item.get("severity")
         if isinstance(sev, str):
             try:
                 item["severity"] = Severity[sev]
             except KeyError:
                 item["severity"] = Severity.NONE
-    return data
+    return result
 
 
-async def _cache_set(key: str, value: list[dict]) -> None:
+async def _cache_set(key: str, value: list[dict[str, Any]]) -> None:
     redis = _get_redis()
     if redis is None:
         return
@@ -134,7 +139,7 @@ async def _fetch_nvd_with_retry(
     return None
 
 
-async def query_nvd(service: str, version: str) -> list[dict]:
+async def query_nvd(service: str, version: str) -> list[dict[str, Any]]:
     if not service or not version:
         return []
 
@@ -162,7 +167,7 @@ async def query_nvd(service: str, version: str) -> list[dict]:
         log.warning("NVD response not valid JSON for %r: %s", keyword, exc)
         return []
 
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
 
     for vuln in data.get("vulnerabilities", []):
         cve = vuln.get("cve", {})
@@ -243,7 +248,7 @@ async def _fetch_epss_scores(cve_ids: list[str]) -> dict[str, float]:
         return {}
 
 
-async def enrich_with_epss_kev(ports: list[dict]) -> list[dict]:
+async def enrich_with_epss_kev(ports: list[dict[str, Any]]) -> list[dict[str, Any]]:
     all_cve_ids = [
         cve["cve_id"]
         for port in ports
@@ -266,7 +271,7 @@ async def enrich_with_epss_kev(ports: list[dict]) -> list[dict]:
     return ports
 
 
-async def enrich_with_cves(ports: list[dict]) -> list[dict]:
+async def enrich_with_cves(ports: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for port in ports:
         cves = await query_nvd(port.get("service", ""), port.get("version", ""))
         port["vulnerabilities"] = cves

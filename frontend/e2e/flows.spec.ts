@@ -9,6 +9,9 @@ async function login(page: Page) {
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: /sign in/i }).click();
   await page.waitForURL("/");
+  await expect(
+    page.getByRole("heading", { name: "Security Posture Dashboard" }),
+  ).toBeVisible();
 }
 
 test.describe("Authentication", () => {
@@ -36,6 +39,22 @@ test.describe("Authentication", () => {
     await page.getByRole("button", { name: /logout/i }).click();
     await expect(page).toHaveURL(/\/login/);
   });
+
+  test("keeps tokens in httpOnly cookies and browser storage empty", async ({
+    page,
+    context,
+  }) => {
+    await login(page);
+    const cookies = await context.cookies();
+    const access = cookies.find((c) => c.name === "access_token");
+    expect(access?.httpOnly).toBe(true);
+    const storage = await page.evaluate(() => ({
+      ...localStorage,
+      ...sessionStorage,
+    }));
+    expect(storage).toEqual({});
+    expect(await page.evaluate(() => document.cookie)).not.toContain("access_token");
+  });
 });
 
 test.describe("Asset management", () => {
@@ -56,14 +75,19 @@ test.describe("Scan flow", () => {
 
   test("dashboard shows metrics after login", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("Assets")).toBeVisible();
-    await expect(page.getByText("Scans")).toBeVisible();
-    await expect(page.getByText("Open Ports")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Security Posture Dashboard" }),
+    ).toBeVisible();
+    const main = page.getByRole("main");
+    await expect(main.getByText("Assets", { exact: true })).toBeVisible();
+    await expect(main.getByText("Scans", { exact: true })).toBeVisible();
+    await expect(main.getByText("Open Ports", { exact: true })).toBeVisible();
   });
 
   test("scan list page loads", async ({ page }) => {
     await page.goto("/scans");
-    await expect(page.getByText("Scans")).toBeVisible();
+    await page.waitForURL("**/scans");
+    await expect(page.getByRole("heading", { name: "Scans" })).toBeVisible();
   });
 });
 

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
-from sqlalchemy import select, func
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -47,7 +48,7 @@ class AssetRepository:
         await self._db.commit()
         return True
 
-    def _meta_query(self, asset_filter=None):
+    def _meta_query(self, asset_filter: int | None = None) -> Any:
         """Return a select() with asset + last_scanned_at, status, vuln_count columns."""
         latest_sq = (
             select(Scan.asset_id, func.max(Scan.id).label("max_id"))
@@ -81,7 +82,7 @@ class AssetRepository:
         q: str | None = None,
         label: str | None = None,
         allowed_ids: set[int] | None = None,
-    ) -> list[tuple]:
+    ) -> list[tuple[Asset, object, object, int]]:
         base = self._meta_query()
         if q:
             base = base.where(Asset.subnet.ilike(f"%{q}%"))
@@ -90,11 +91,16 @@ class AssetRepository:
         if allowed_ids is not None:
             base = base.where(Asset.id.in_(allowed_ids))
         rows = await self._db.execute(base)
-        return list(rows.all())
+        return [(row[0], row[1], row[2], int(row[3])) for row in rows.all()]
 
-    async def get_by_id_with_meta(self, asset_id: int) -> tuple | None:
+    async def get_by_id_with_meta(
+        self, asset_id: int
+    ) -> tuple[Asset, object, object, int] | None:
         result = await self._db.execute(self._meta_query(asset_filter=asset_id))
-        return result.one_or_none()
+        row = result.one_or_none()
+        if row is None:
+            return None
+        return (row[0], row[1], row[2], int(row[3]))
 
 
 class ScanRepository:
@@ -119,7 +125,14 @@ class ScanRepository:
         if cursor is not None:
             stmt = stmt.where(Scan.id < cursor)
         if status:
-            stmt = stmt.where(Scan.status == ScanStatus[status.upper()])
+            try:
+                status_enum = ScanStatus[status.upper()]
+            except KeyError as exc:
+                raise ValueError(
+                    f"Invalid status {status!r}. Use one of: "
+                    "pending, running, done, failed"
+                ) from exc
+            stmt = stmt.where(Scan.status == status_enum)
         if target_ip:
             stmt = stmt.where(Scan.target_ip.ilike(f"%{target_ip}%"))
         stmt = stmt.limit(limit + 1)
@@ -189,7 +202,7 @@ class ScanRepository:
         self,
         scan_id: int,
         raw_json: str,
-        ports: list[dict],
+        ports: list[dict[str, Any]],
         duration_ms: int,
     ) -> None:
         scan = await self._db.get(Scan, scan_id)
@@ -198,6 +211,13 @@ class ScanRepository:
         scan.raw_json    = raw_json
         scan.duration_ms = duration_ms
         scan.status      = ScanStatus.DONE
+
+        # Idempotent: a retried task must replace, not duplicate, prior rows.
+        old_ports = select(PortResult.id).where(PortResult.scan_id == scan_id)
+        await self._db.execute(
+            delete(Vulnerability).where(Vulnerability.port_result_id.in_(old_ports))
+        )
+        await self._db.execute(delete(PortResult).where(PortResult.scan_id == scan_id))
 
         for p in ports:
             port_result = PortResult(
@@ -213,25 +233,31 @@ class ScanRepository:
 
             for vuln_data in p.get("vulnerabilities", []):
                 sev = vuln_data.get("severity")
-                if hasattr(sev, "value"):
-                    sev = sev  # already Severity enum
+                if isinstance(sev, Severity):
+                    severity = sev
+                elif isinstance(sev, str):
+                    try:
+                        severity = Severity(sev.upper())
+                    except ValueError:
+                        severity = Severity.NONE
                 else:
-                    from app.db.models.scan import Severity as _Sev
-                    sev = _Sev(sev) if isinstance(sev, str) else _Sev.NONE
+                    severity = Severity.NONE
                 self._db.add(Vulnerability(
                     port_result_id = port_result.id,
                     cve_id         = vuln_data.get("cve_id", ""),
                     description    = vuln_data.get("description", ""),
-                    severity       = sev,
+                    severity       = severity,
                     cvss_score     = vuln_data.get("cvss_score", 0.0),
                     published_date = vuln_data.get("published_date", ""),
+                    epss_score     = vuln_data.get("epss_score"),
+                    is_kev         = bool(vuln_data.get("is_kev", False)),
                 ))
 
         await self._db.commit()
 
     async def get_scan_pair(
         self, scan_id_a: int, scan_id_b: int
-    ) -> tuple["Scan | None", "Scan | None"]:
+    ) -> tuple[Scan | None, Scan | None]:
         return (
             await self.get_by_id(scan_id_a),
             await self.get_by_id(scan_id_b),
@@ -264,10 +290,10 @@ class ScanRepository:
         )
         return {row[0] for row in rows.all()}
 
-    async def get_dashboard_stats(self) -> dict:
+    async def get_dashboard_stats(self) -> dict[str, Any]:
         from app.db.models.scan import Severity as _Sev
 
-        counts = {}
+        counts: dict[str, int] = {}
         for status_val in ["PENDING", "RUNNING", "DONE", "FAILED"]:
             r = await self._db.execute(
                 select(func.count()).where(Scan.status == ScanStatus[status_val])
@@ -297,7 +323,7 @@ class ScanRepository:
             "recent_scan_ids": [s.id for s in recent_scans],
         }
 
-    async def risk_summary(self) -> dict:
+    async def risk_summary(self) -> dict[str, Any]:
         from app.db.models.scan import Severity
 
         open_ports = (

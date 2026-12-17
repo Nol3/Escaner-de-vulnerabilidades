@@ -3,18 +3,18 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class UserRoleEnum(StrEnum):
-    ADMIN    = "admin"
+    ADMIN = "admin"
     OPERATOR = "operator"
-    VIEWER   = "viewer"
+    VIEWER = "viewer"
 
 
 class UserCreate(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=8, max_length=128)
     role: UserRoleEnum = UserRoleEnum.OPERATOR
 
     @field_validator("username")
@@ -30,6 +30,8 @@ class UserCreate(BaseModel):
     def password_min_length(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("password must be at least 8 characters")
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("password must be at most 72 bytes")
         return v
 
 

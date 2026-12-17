@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import secrets
 import string
 
@@ -11,8 +12,13 @@ from app.db.models.scan import TotpBackupCode
 _ALPHABET = string.ascii_uppercase + string.digits
 
 
-def _random_code(length: int = 8) -> str:
+def _random_code(length: int = 10) -> str:
     return "".join(secrets.choice(_ALPHABET) for _ in range(length))
+
+
+def _hash_code(code: str) -> str:
+    normalized = code.strip().upper().replace("-", "").replace(" ", "")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 class TotpBackupCodeRepository:
@@ -20,7 +26,7 @@ class TotpBackupCodeRepository:
         self._db = db
 
     async def generate(self, user_id: int, count: int = 8) -> list[str]:
-        """Delete previous codes for user, generate fresh ones. Returns plaintext codes."""
+        """Replace previous codes. Returns plaintext codes once; stores hashes."""
         existing = await self._db.execute(
             select(TotpBackupCode).where(TotpBackupCode.user_id == user_id)
         )
@@ -30,7 +36,9 @@ class TotpBackupCodeRepository:
         codes: list[str] = []
         for _ in range(count):
             code = _random_code()
-            self._db.add(TotpBackupCode(user_id=user_id, code=code))
+            self._db.add(
+                TotpBackupCode(user_id=user_id, code=_hash_code(code))
+            )
             codes.append(code)
 
         await self._db.commit()
@@ -40,7 +48,7 @@ class TotpBackupCodeRepository:
         result = await self._db.execute(
             select(TotpBackupCode).where(
                 TotpBackupCode.user_id == user_id,
-                TotpBackupCode.code == code.upper(),
+                TotpBackupCode.code == _hash_code(code),
                 TotpBackupCode.used == False,  # noqa: E712
             )
         )

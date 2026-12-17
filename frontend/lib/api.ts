@@ -1,24 +1,9 @@
-import {
-  clearToken,
-  getRefreshToken,
-  getToken,
-  setTokens,
-} from "@/lib/auth";
-
 const BASE = "/api/v1";
 
-function authHeader(): Record<string, string> {
-  const token = getToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
+let refreshInflight: Promise<boolean> | null = null;
 
-let refreshInflight: Promise<string | null> | null = null;
-
-async function refreshAccessToken(): Promise<string | null> {
-  if (typeof window === "undefined") return null;
-  const refresh = getRefreshToken();
-  if (!refresh) return null;
-
+async function refreshAccessToken(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
   if (refreshInflight) return refreshInflight;
 
   refreshInflight = (async () => {
@@ -26,16 +11,12 @@ async function refreshAccessToken(): Promise<string | null> {
       const res = await fetch(`${BASE}/auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refresh }),
+        body: "{}",
+        credentials: "same-origin",
       });
-      if (!res.ok) {
-        clearToken();
-        return null;
-      }
-      const envelope = (await res.json()) as { data: { access_token: string } };
-      const { access_token } = envelope.data;
-      setTokens(access_token);
-      return access_token;
+      return res.ok;
+    } catch {
+      return false;
     } finally {
       refreshInflight = null;
     }
@@ -47,22 +28,36 @@ async function refreshAccessToken(): Promise<string | null> {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const doFetch = () =>
     fetch(`${BASE}${path}`, {
-      headers: { "Content-Type": "application/json", ...authHeader(), ...init?.headers },
       ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+      credentials: "same-origin",
     });
 
   let res = await doFetch();
 
-  if (res.status === 401 && typeof window !== "undefined") {
-    const newAccess = await refreshAccessToken();
-    if (newAccess) {
+  if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/")) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
       res = await doFetch();
-    } else if (!path.startsWith("/auth/")) {
+    } else {
       window.location.href = "/login";
     }
   }
 
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
+  if (!res.ok) {
+    const raw = await res.text();
+    let detail = raw;
+    try {
+      const parsed = JSON.parse(raw) as { detail?: string };
+      if (parsed.detail) detail = parsed.detail;
+    } catch {
+      // keep raw response
+    }
+    throw new Error(detail || `API error ${res.status}`);
+  }
   if (res.status === 204) return undefined as T;
   const envelope = (await res.json()) as { data: T };
   return envelope.data;
@@ -146,11 +141,18 @@ async function loginRequest(
   username: string,
   password: string,
   totpCode?: string,
+  backupCode?: string,
 ): Promise<TokenResponse> {
   const res = await fetch(`${BASE}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, totp_code: totpCode ?? null }),
+    credentials: "same-origin",
+    body: JSON.stringify({
+      username,
+      password,
+      totp_code: totpCode ?? null,
+      backup_code: backupCode ?? null,
+    }),
   });
   if (!res.ok) {
     const data = (await res.json().catch(() => null)) as { detail?: string } | null;
@@ -212,12 +214,18 @@ export interface DiscoverResult {
 export interface TotpSetup {
   secret: string;
   otpauth_uri: string;
+  backup_codes: string[];
 }
 
 export const api = {
   auth: {
     login: loginRequest,
-    totpSetup: () => request<TotpSetup>("/auth/totp/setup", { method: "POST" }),
+    logout: () => request<null>("/auth/logout", { method: "POST" }),
+    totpSetup: (password: string) =>
+      request<TotpSetup>("/auth/totp/setup", {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      }),
     totpVerify: (code: string) =>
       request<null>("/auth/totp/verify", { method: "POST", body: JSON.stringify({ code }) }),
     totpDisable: (code: string) =>
@@ -263,8 +271,11 @@ export const api = {
   },
   apiKeys: {
     list: () => request<ApiKey[]>("/api-keys"),
-    create: (name: string) =>
-      request<ApiKeyCreated>("/api-keys", { method: "POST", body: JSON.stringify({ name }) }),
+    create: (name: string, expiresAt?: string) =>
+      request<ApiKeyCreated>("/api-keys", {
+        method: "POST",
+        body: JSON.stringify({ name, expires_at: expiresAt ?? null }),
+      }),
     revoke: (keyId: number) =>
       request<void>(`/api-keys/${keyId}`, { method: "DELETE" }),
   },

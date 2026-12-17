@@ -11,6 +11,7 @@ typedef enum {
     PORT_OPEN,
     PORT_CLOSED,
     PORT_FILTERED,
+    PORT_ERROR,
 } port_state_t;
 
 typedef struct {
@@ -37,6 +38,8 @@ typedef struct {
     port_result_t *results;
     int            result_count;
     long           scan_duration_ms;
+    int            error_code;    /* 0 ok, 1 CAP_NET_RAW, 2 raw I/O error */
+    char           error_message[160];
 } scan_result_t;
 
 scan_result_t *scan_run(const scan_config_t *cfg);

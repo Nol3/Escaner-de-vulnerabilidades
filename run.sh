@@ -33,23 +33,47 @@ log_ok "Compose: $($COMPOSE version --short 2>/dev/null || $COMPOSE version)"
 
 # ── Environment setup ────────────────────────────────────────────────────────
 
+# Edit a KEY=... line in backend/.env without sed's $ anchor issues on CRLF.
+set_env_line() {
+    local key="$1" value="$2" file="$3"
+    if [[ "$(uname)" == "Darwin" ]]; then
+        sed -i '' "s|^${key}=.*|${key}=${value}|" "$file"
+    else
+        sed -i "s|^${key}=.*|${key}=${value}|" "$file"
+    fi
+}
+
+# Generate a value using openssl when available, otherwise /dev/urandom.
+random_token() {
+    local bytes="${1:-24}"
+    if command -v openssl &>/dev/null; then
+        openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "$bytes"
+    else
+        LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$bytes"
+    fi
+}
+
 log_info "Setting up environment..."
 if [ ! -f "$BACKEND_DIR/.env" ]; then
     if [ ! -f "$BACKEND_DIR/.env.example" ]; then
         log_error "backend/.env.example not found. Check your repository is complete."
     fi
     cp "$BACKEND_DIR/.env.example" "$BACKEND_DIR/.env"
-    # Generate a random secret key if placeholder is still there
-    if command -v openssl &>/dev/null; then
-        RANDOM_KEY=$(openssl rand -hex 32)
-        if [[ "$(uname)" == "Darwin" ]]; then
-            sed -i '' "s/^SECRET_KEY=.*/SECRET_KEY=$RANDOM_KEY/" "$BACKEND_DIR/.env"
-        else
-            sed -i "s/^SECRET_KEY=.*/SECRET_KEY=$RANDOM_KEY/" "$BACKEND_DIR/.env"
-        fi
+    # Normalise CRLF so Docker env_file and sed see clean values.
+    if [[ "$(uname)" == "Darwin" ]]; then
+        sed -i '' 's/\r$//' "$BACKEND_DIR/.env"
+    else
+        sed -i 's/\r$//' "$BACKEND_DIR/.env"
     fi
+    RANDOM_KEY=$(random_token 64)
+    set_env_line "SECRET_KEY" "$RANDOM_KEY" "$BACKEND_DIR/.env"
     log_warn "Created backend/.env from .env.example — update NVD_API_KEY when ready"
 else
+    if grep -q '^SECRET_KEY=change-me' "$BACKEND_DIR/.env"; then
+        RANDOM_KEY=$(random_token 64)
+        set_env_line "SECRET_KEY" "$RANDOM_KEY" "$BACKEND_DIR/.env"
+        log_warn "Replaced placeholder SECRET_KEY in backend/.env"
+    fi
     log_ok "backend/.env exists"
 fi
 
@@ -58,6 +82,23 @@ fi
 log_info "Building Docker images (2-3 min on first run)..."
 $COMPOSE -f "$REPO_ROOT/docker-compose.yml" build
 log_ok "Images built"
+
+# Generate the initial admin password + bcrypt hash inside the built image.
+ADMIN_PASSWORD_TO_SHOW=""
+if ! grep -qE '^ADMIN_PASSWORD_HASH=.+' "$BACKEND_DIR/.env"; then
+    log_info "Generating initial admin credentials..."
+    NEW_ADMIN_PASSWORD=$(random_token 20)
+    NEW_ADMIN_HASH=$($COMPOSE -f "$REPO_ROOT/docker-compose.yml" run --rm --no-deps \
+        --entrypoint uv backend run python -m app.cli.hash_password "$NEW_ADMIN_PASSWORD" 2>/dev/null \
+        | tr -d '\r' | tail -n 1)
+    if [[ "$NEW_ADMIN_HASH" != \$2* ]]; then
+        log_error "Could not generate ADMIN_PASSWORD_HASH (got: ${NEW_ADMIN_HASH:0:20}...)"
+    fi
+    set_env_line "ADMIN_PASSWORD" "" "$BACKEND_DIR/.env"
+    set_env_line "ADMIN_PASSWORD_HASH" "$NEW_ADMIN_HASH" "$BACKEND_DIR/.env"
+    ADMIN_PASSWORD_TO_SHOW="$NEW_ADMIN_PASSWORD"
+    log_ok "Admin password generated and stored as bcrypt hash in backend/.env"
+fi
 
 log_info "Starting services..."
 $COMPOSE -f "$REPO_ROOT/docker-compose.yml" up -d
@@ -109,6 +150,12 @@ echo -e "  Frontend:     ${BLUE}http://localhost:3000${NC}"
 echo -e "  Backend API:  ${BLUE}http://localhost:8000${NC}"
 echo -e "  API Docs:     ${BLUE}http://localhost:8000/docs${NC}"
 echo -e "  Health:       ${BLUE}http://localhost:8000/health/ready${NC}"
+if [ -n "$ADMIN_PASSWORD_TO_SHOW" ]; then
+    echo ""
+    echo -e "  ${YELLOW}Admin login (save it now; it is stored only as a bcrypt hash):${NC}"
+    echo -e "    username: admin"
+    echo -e "    password: ${GREEN}${ADMIN_PASSWORD_TO_SHOW}${NC}"
+fi
 echo ""
 echo -e "${YELLOW}Useful commands:${NC}"
 echo -e "  $COMPOSE logs -f              # all logs"

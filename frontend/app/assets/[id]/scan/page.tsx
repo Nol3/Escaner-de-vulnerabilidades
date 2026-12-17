@@ -17,7 +17,6 @@ export default function TriggerScanPage({
   const [portStart,  setPortStart]  = useState(1);
   const [portEnd,    setPortEnd]    = useState(1024);
   const [bannerGrab, setBannerGrab] = useState(true);
-  const [udp,        setUdp]        = useState(false);
   const [status,     setStatus]     = useState<"idle" | "loading" | "error">("idle");
   const [errMsg,     setErrMsg]     = useState("");
 
@@ -31,7 +30,6 @@ export default function TriggerScanPage({
         port_start:  portStart,
         port_end:    portEnd,
         banner_grab: bannerGrab,
-        udp,
       });
       router.push(`/scans/${scan.id}`);
     } catch (err) {
@@ -91,15 +89,6 @@ export default function TriggerScanPage({
               className="accent-red-500"
             />
             Banner grabbing
-          </label>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              checked={udp}
-              onChange={(e) => setUdp(e.target.checked)}
-              className="accent-red-500"
-            />
-            UDP scan
           </label>
         </div>
 

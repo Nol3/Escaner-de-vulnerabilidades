@@ -19,7 +19,7 @@ async def test_create_asset(client: AsyncClient):
         json={"subnet": "10.99.0.0/24", "label": "integration-test"},
     )
     assert resp.status_code == 201
-    data = resp.json()
+    data = resp.json()["data"]
     assert data["subnet"] == "10.99.0.0/24"
     assert data["label"] == "integration-test"
     assert "id" in data
@@ -33,7 +33,7 @@ async def test_list_assets(client: AsyncClient):
     )
     resp = await client.get("/api/v1/scans/assets")
     assert resp.status_code == 200
-    subnets = [a["subnet"] for a in resp.json()]
+    subnets = [a["subnet"] for a in resp.json()["data"]]
     assert "10.100.0.0/24" in subnets
 
 
@@ -43,7 +43,7 @@ async def test_trigger_scan_returns_202(client: AsyncClient):
         "/api/v1/scans/assets",
         json={"subnet": "10.101.0.0/24", "label": "scan-test"},
     )
-    asset_id = asset_resp.json()["id"]
+    asset_id = asset_resp.json()["data"]["id"]
 
     with patch(
         "app.workers.tasks.run_scan_task.delay",
@@ -55,7 +55,7 @@ async def test_trigger_scan_returns_202(client: AsyncClient):
         )
 
     assert resp.status_code == 202
-    data = resp.json()
+    data = resp.json()["data"]
     assert data["target_ip"] == "10.101.0.1"
     assert data["status"] in ("pending", "running", "done")
 
@@ -70,6 +70,6 @@ async def test_get_scan_not_found(client: AsyncClient):
 async def test_risk_summary_returns_expected_keys(client: AsyncClient):
     resp = await client.get("/api/v1/scans/dashboard/risk")
     assert resp.status_code == 200
-    data = resp.json()
+    data = resp.json()["data"]
     for key in ("total_assets", "total_scans", "open_ports", "critical", "high", "medium", "low"):
         assert key in data

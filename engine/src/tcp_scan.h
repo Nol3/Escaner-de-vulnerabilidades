@@ -36,6 +36,7 @@ typedef struct {
 #define TCP_FLAG_ACK 0x10
 
 port_state_t tcp_syn_scan(const char *target_ip, uint16_t port, int timeout_sec);
+int          tcp_raw_socket_available(void);
 uint16_t     checksum(void *data, int len);
 
 #endif /* TCP_SCAN_H */

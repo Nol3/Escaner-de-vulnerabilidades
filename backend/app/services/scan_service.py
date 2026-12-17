@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-import structlog
+from typing import Any
 
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models.scan import Scan
 from app.repositories.scan_repo import AssetRepository, ScanRepository
 
 logger = structlog.get_logger(__name__)
@@ -11,7 +13,7 @@ logger = structlog.get_logger(__name__)
 
 class ScanService:
     def __init__(self, db: AsyncSession) -> None:
-        self._scan_repo  = ScanRepository(db)
+        self._scan_repo = ScanRepository(db)
         self._asset_repo = AssetRepository(db)
 
     async def trigger_scan(
@@ -33,7 +35,7 @@ class ScanService:
 
         return scan.id
 
-    async def get_scan(self, scan_id: int):
+    async def get_scan(self, scan_id: int) -> Scan | None:
         return await self._scan_repo.get_by_id(scan_id)
 
     async def list_scans(
@@ -42,15 +44,15 @@ class ScanService:
         cursor: int | None = None,
         status: str | None = None,
         target_ip: str | None = None,
-    ) -> tuple[list, int | None]:
+    ) -> tuple[list[Scan], int | None]:
         return await self._scan_repo.get_all(
             limit=limit, cursor=cursor, status=status, target_ip=target_ip
         )
 
-    async def list_scans_by_asset(self, asset_id: int, limit: int = 100):
+    async def list_scans_by_asset(self, asset_id: int, limit: int = 100) -> list[Scan]:
         return await self._scan_repo.get_by_asset(asset_id, limit=limit)
 
-    async def get_risk_summary(self):
+    async def get_risk_summary(self) -> dict[str, Any]:
         return await self._scan_repo.risk_summary()
 
     async def cancel_scan(self, scan_id: int) -> bool:
@@ -61,6 +63,7 @@ class ScanService:
         if task_id:
             try:
                 from app.workers.celery_app import celery_app
+
                 celery_app.control.revoke(task_id, terminate=True, signal="SIGKILL")
             except (ConnectionError, OSError, TimeoutError) as exc:
                 logger.warning("Celery revoke failed for task %s: %s", task_id, exc)
